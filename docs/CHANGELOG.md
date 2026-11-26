@@ -2,6 +2,16 @@
 
 本文件登记本仓库全部行为/契约/文档变更。公开 API 冻结基线为 `pkg.generated.mbti`（`moon info` 生成），只允许纯加法；语义变更走新函数新类型防火墙，旧 API 语义永不改变。
 
+## 2026-11-26 · W7 M7-3 真实 hook + E1 跨线程验证成功（B23 POSIX 缺口填补，止损未触发）
+
+- **M7-3 达成**：在 WSL2 Ubuntu x86-64 沙箱（`~/frida_m73`，仓库外副本，已清理）中切换 `moon.pkg` 到 `real/mb_gum_real.c` + `link.native`（切配同 M7-2），把 M7-2 仅 init/close 的真实后端推进到**真实 hook**，并在 POSIX 多线程下实测 E1 不变式。
+- **真实后端落地**（`real/mb_gum_real.c`，本提交）：14 个生产符号全部真实化——`attach`/`attach_address`/`detach`/`set_callbacks`（真实 `gum_interceptor_attach` + `gum_make_call_listener`，hook 表 `real_hook[8]`，`closure` 为 `#owned` 由 detach/deinit `moonbit_decref` 释放）；`memory_read`/`memory_write`（`gum_memory_read`/`gum_memory_write`）；`enumerate_modules`/`module_at`/`modules_free`（`gum_module_map_new` + `gum_module_get_range`）；`current_context`（50 字节记录，与 `internal.mbt` 解析器字节级同构）；`marshal_pending`/`marshal_dropped`/`marshal_drain`（ring buffer `mb_marshal_q[256]` + `pthread_mutex_t`，被钩线程只入队不执 closure，owner 线程 drain 才调 closure）。错误码与 stub 逐字节同构。
+- **E1 实测通过（B23 填补）**：`moon run cmd/main` exit 0，16 项 PASS 全绿。关键证据：fire 线程触发后 `pending 2` 但 closure **未**执行；owner 线程 `pump delivered 2` 后 closure 才执行；closure 看到的 `thread_id` == fire 线程 tid ≠ owner 线程 tid → 跨线程 marshal 字节保真，E1 不变式在真实多线程下首次实测成立。`detach` 后不再入队；`modules`/`memory_read` 真实 API 可用。详见 `docs/W7-unfreeze-preflight.md` §5.2。
+- **已知降级（登记，不阻塞）**：`region_at` 因 devkit 无全量区间枚举 API 暂返回 `MB_ERR_GENERIC`(8) → 契约层 `DevkitError`，不伪装成功；后续评估 `/proc/self/maps` 解析或 devkit 全区间 API。
+- **止损未触发**：链接/运行/真实 hook 均成功；主包冻结契约（`.mbt` extern 签名 + `gum.mbt` 契约逻辑）零改动。
+- **默认构建不变**：根 `moon.pkg` 仍指向 stub，旧 21 用例防火墙零改动全绿；real 后端为 opt-in 分支（devkit 仓库外，仅 WSL 沙箱切配，未入库）。冒烟驱动（`main.mbt`/`smoke_helper.c`）是沙箱临时文件已清理，不入库。
+- 零 API / 契约变更：`pkg.generated.mbti` 零漂移（real 后端不参与默认构建的接口生成）。
+
 ## 2026-11-26 · W7 M7-2 冒烟成功（moon 链接真实 devkit + init/close 真实句柄，止损未触发）
 
 - **M7-2 达成**：在 WSL2 Ubuntu x86-64 沙箱中，切换 `moon.pkg` 到 `real/mb_gum_real.c` + 配置 `link.native`（根包 `stub-cc-flags: -I<devkit>`，`cmd/main` `cc-link-flags: -L<devkit> -lfrida-gum -lm -lresolv -latomic -ldl -lrt -pthread`），最小可执行仅调 `Gum::init()`/`close()`。

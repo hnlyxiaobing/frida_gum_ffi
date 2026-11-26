@@ -1,6 +1,6 @@
 # W7 解冻前置飞行检查（M7-1 裁决 + M7-2 计划）
 
-> 建立：**2026-11-26** ｜ 状态：**M7-1 用户裁决通过（选型 C，红线解锁）；M7-2 冒烟成功（moon 链接 devkit + init/close 真实句柄，止损未触发）；进入 M7-3**
+> 建立：**2026-11-26** ｜ 状态：**M7-1 用户裁决通过（选型 C，红线解锁）；M7-2 冒烟成功（moon 链接 devkit + init/close 真实句柄，止损未触发）；M7-3 真实 hook + E1 跨线程验证成功（B23 POSIX 缺口填补，止损未触发）；进入 M7-4 评估**
 > 关联：`2026-11-16-gated-instrumentation-dev-plan.md` §3 硬约束 4/5、§4 W7；`2026-11-16-test-system-design.md` §5 F-D 红线、§10 L3/R runner；`CHANGELOG.md`。
 > 本文件是 W7 解冻的**决策留痕与执行计划**，不是法律意见；G1 兼容性标注一律为 `[推断]`。
 
@@ -103,7 +103,64 @@ G2 评估（`git show e08affb^:docs/G2-ALTERNATIVES-EVAL.md`）对比了 ShadowH
 
 ---
 
-## 5. 红线纪律（解冻后仍常驻）
+## 5. M7-3 真实 hook + E1 跨线程验证（2026-11-26）
+
+**目标**：把 M7-2 仅 init/close 的真实后端推进到真实 hook；在 POSIX 多线程环境下实测 E1 不变式——被钩线程只把原始字节入队、**绝不执行** MoonBit closure，owner 线程 `pump`/`drain` 才执行 closure，且 closure 看到的 `InvocationContext` 是被钩线程的上下文。这填补了测试设计 §10 **B23** 的缺口：stub 世界是单线程确定性模拟，E1 跨线程从未在真实多线程下跑过。
+
+### 5.1 真实后端实现（`real/mb_gum_real.c`，本里程碑提交）
+
+M7-2 已落地 4 个真实符号（`init_embedded`/`deinit_embedded`/`interceptor_obtain`/`transaction`）；本里程碑把剩余 **14 个生产符号**全部真实化，错误码与 stub 逐字节同构：
+
+- **attach / attach_address / detach / set_callbacks**：真实 `gum_interceptor_attach` + `gum_make_call_listener`（封装 GObject vtable，无需自研胶水）；hook 表 `real_hook[8]` 持有 `{id, target, listener, cb, closure}`，`closure` 为 `#owned`，detach/deinit 时 `moonbit_decref` 释放。`attach` 失败（含 `GUM_ATTACH_ALREADY_ATTACHED`）→ `MB_ERR_ATTACH_FAILED`(2)。
+- **符号解析**：遍历 `gum_module_map_new()` 各 module 调 `gum_module_find_export_by_name`；未找到 → `MB_ERR_UNKNOWN_SYMBOL`(1)。
+- **memory_read / memory_write**：`gum_memory_read`（返回 malloc 缓冲，`g_free` 释放）/ `gum_memory_write`；失败映射契约错误码。
+- **enumerate_modules / module_at / modules_free**：缓存 `gum_module_map_new()` + `gum_module_map_get_values()`；`module_at` 用 `gum_module_get_range()` → `range->base_address`/`.size` 序列化（注：`gum_module_get_base_address`/`get_size` 在 17.27.6 **不存在**，曾致 undefined reference 链接失败，已修正）。
+- **region_at（降级）**：devkit 无全量区间枚举 API（仅单地址 `gum_memory_query_region`），暂返回 `MB_ERR_GENERIC`(8)，契约层 `regions` 映射为 `DevkitError`；后续 M7-4+ 评估 `/proc/self/maps` 解析或 devkit 全区间 API。降级已在本文件与 CHANGELOG 留痕，不伪装为成功。
+- **current_context**：从 `GumInvocationContext` 取 `thread_id`/`depth`/args/return，序列化 50 字节记录（与 `internal.mbt` 解析器字节级同构）。
+- **marshal_pending / marshal_dropped / marshal_drain**：真实 ring buffer `mb_marshal_q[256]` + `pthread_mutex_t`；`on_enter`/`on_leave`（devkit 在**被钩线程**回调）**只**调 `mb_fill_record` + `mb_marshal_enqueue`，**绝不触碰 MoonBit closure**；`marshal_drain` 在 owner 线程运行，恢复 `mb_ctx` 后调 `cb(closure)`。
+
+> **E1 纪律（测试设计 §5 F-D 红线）**：被钩线程绝不能执行 MoonBit closure——MoonBit 运行时非线程安全，且 closure 可能重入 hook API 造成死锁/损坏。本实现用 marshal 队列解耦：被钩线程 enqueue 原始字节，owner 线程 drain 才调 closure。
+
+### 5.2 WSL 沙箱冒烟（`~/frida_m73`，仓库外副本，已清理）
+
+切配与 M7-2 相同（real 后端 + `link.native`）。新增沙箱临时文件 `cmd/main/main.mbt`（冒烟驱动）+ `cmd/main/smoke_helper.c`（pthread 派生 fire 线程，在线程内调 `open`，并通过 `gettid()` 暴露 fire 线程 tid；owner 线程取自身 tid 作对照）。
+
+**实测输出（`moon run cmd/main`，exit 0）**：
+
+```
+PASS: attach returns nonzero hook
+PASS: pending 0 before fire
+PASS: fire thread ran (tid nonzero)
+PASS: pending 2 after fire (enter+leave)        ← 被钩线程只入队，closure 未执行
+PASS: pump delivered 2                            ← owner 线程才执行 closure
+PASS: enter callback ran once
+PASS: leave callback ran once
+PASS: E1: enter tid == fire tid                   ← closure 看到被钩线程上下文
+PASS: E1: leave tid == fire tid
+PASS: E1: fire tid != owner tid                   ← closure 实跑在 owner 线程
+PASS: E1: pending 0 after pump
+PASS: E1: dropped 0
+PASS: detach: no callbacks delivered
+PASS: modules count >= 1
+PASS: memory_read 16 bytes
+ALL M7-3 SMOKE CHECKS PASSED (real backend, E1 cross-thread, B23)
+```
+
+**关键证据（E1 不变式 + B23 填补）**：
+
+1. `pending 2 after fire` 时 `enter/leave callback ran` **尚未**发生 → 证明被钩线程（fire 线程）仅把记录入队，**未执行** MoonBit closure（若直执 closure，计数器此时已为 1）。
+2. `pump delivered 2` 后 `enter/leave callback ran once` → closure 在 owner 线程的 pump 调用中执行。
+3. `enter tid == fire tid` **且** `fire tid != owner tid` → closure 运行在 owner 线程（pump 调用栈），但 `InvocationContext.thread_id` 正确还原为**被钩的 fire 线程** tid → 跨线程 marshal 字节保真，E1 不变式成立。
+4. `detach: no callbacks delivered` → `gum_interceptor_detach` 生效，后续 fire 不再入队。
+5. `modules count >= 1` + `memory_read 16 bytes` → 真实 `gum_module_map_new` / `gum_memory_read` API 可用。
+
+**结论**：M7-3 成功，止损未触发。E1 在真实 POSIX 多线程下**首次实测通过**，B23（测试设计 §10「stub 单线程确定性模拟，E1 跨线程从未实测」缺口）填补。`region_at` 降级为已知限制，登记待后续（不阻塞 W7）。
+
+> 沙箱纪律：冒烟驱动（`main.mbt` / `smoke_helper.c`）是沙箱临时文件，已随 `~/frida_m73` 清理，**不入库**；真实结论不进 `moon test` 计数，L3/R runner 仍 SKIPPED。结论仅在本文件与 CHANGELOG 留痕。
+
+---
+
+## 6. 红线纪律（解冻后仍常驻）
 
 1. **devkit 不入库**：仅仓库外路径 + SHA-256 登记；`.gitignore` 与 CI 不引入任何真实二进制。
 2. **真实结论不进通过计数**：L3 oracle / R runner 结果保持 `#skip` + 原因，`moon test` 通过计数只含 stub 世界用例。
@@ -112,11 +169,11 @@ G2 评估（`git show e08affb^:docs/G2-ALTERNATIVES-EVAL.md`）对比了 ShadowH
 
 ---
 
-## 6. 后续里程碑
+## 7. 后续里程碑
 
 | 里程碑 | 内容 | 环境 | 状态 |
 |---|---|---|---|
 | M7-1 | 法务/用户终裁 | — | ✅ 用户裁决通过（2026-11-26） |
 | M7-2 | devkit 链接冒烟（init/close 真实句柄） | WSL2 Ubuntu x86-64 | ✅ 成功（2026-11-26） |
-| M7-3 | 真实 hook + E1 真实被钩线程验证（补 B23 POSIX 缺口） | WSL2 Ubuntu x86-64 | 🔄 进行中 |
+| M7-3 | 真实 hook + E1 真实被钩线程验证（补 B23 POSIX 缺口） | WSL2 Ubuntu x86-64 | ✅ 成功（2026-11-26，见 §5） |
 | M7-4 | Android arm64 真实 hook（仓库外样本 + SHA-256 + SKIPPED） | Android arm64 设备/模拟器 | ⏳ 待评估环境 |
