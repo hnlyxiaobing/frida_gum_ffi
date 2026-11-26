@@ -2,6 +2,15 @@
 
 本文件登记本仓库全部行为/契约/文档变更。公开 API 冻结基线为 `pkg.generated.mbti`（`moon info` 生成），只允许纯加法；语义变更走新函数新类型防火墙，旧 API 语义永不改变。
 
+## 2026-11-26 · W7 解冻启动（M7-1 用户裁决通过，选型 C，进入 M7-2，零代码变更）
+
+- **2026-11-26 用户裁决**（项目负责人承担合规责任）：知悉 wxWindows 3.1 + 15 组件含 LGPL-2.1×5 / GPL-2 隐患的风险，授权解锁许可红线，进入 M7-2；替代 2026-11-16 的选项 A 冻结裁决。若后续取得正式法律意见与本裁决冲突，以法律意见为准并重新评估。
+- 选型 **C**：frida-gum devkit 完整路线（桌面 Linux/Windows + Android arm64）；不采纳 B（ShadowHook 仅 Android 且缺 `GumInvocationListener` 等价物，需自研 trampoline 胶水）。
+- **G1 事实层恢复**：原以为随 `e08affb` 删除丢失，实测 git 历史完整保留（`git show e08affb^:docs/LICENSE-AUDIT-G1.md` / `git show e08affb^:docs/G2-ALTERNATIVES-EVAL.md`），以恢复内容为 M7-1 输入，不重新联网抓取。
+- 新建 `docs/W7-unfreeze-preflight.md`：M7-1 裁决留痕 + G1 15 组件许可摘要 + G2 选型结论 + M7-2 冒烟计划（devkit **17.27.6** / 仓库外落盘 + SHA-256 登记 / WSL2 Ubuntu x86-64 / 止损纪律）。
+- **红线纪律常驻**：devkit 不入库、真实结论不进 `moon test` 通过计数（L3/R runner 保持显式 SKIPPED）、stub 路径旧 21 用例零改动全绿（防火墙：真实后端是新增实现分支，不改旧契约）。
+- 零 API / 契约 / 行为变更：本里程碑仅文档与决策留痕，不修改 `.mbt` / `.c` / `moon.pkg`，快照零漂移。
+
 ## 2026-11-26 · 仓库卫生与门禁脚本化（零 API/行为变更）
 
 - 新增 `.gitattributes`：文本源码与清单统一 `eol=lf`，消除本机 `core.autocrlf=true` 下 `moon fmt` 重写造成的「status 显示 M / diff 为空」虚假变更；`git ls-files --eol` 复核无 `i/lf w/crlf`。

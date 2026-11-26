@@ -1,6 +1,6 @@
 # frida_gum_ffi 门禁化插桩原语：边界清理与受控演进开发文档
 
-> 建立：2026-11-16 ｜ 状态：**W1–W6 已交付（2026-11-16），W7 选项 A 维持冻结** ｜ 适用仓库：本仓库（独立自包含）
+> 建立：2026-11-16 ｜ 状态：**W1–W6 已交付（2026-11-16）；W7 解冻进行中——M7-1 已由用户裁决通过（2026-11-26，选型 C），进入 M7-2；真实面仍 SKIPPED** ｜ 适用仓库：本仓库（独立自包含）
 > 配套文档：[2026-11-16-test-system-design.md](2026-11-16-test-system-design.md)（验收测试 ID `T-W*-*` 出自该文档）
 > 本文所有「现状」结论均为 2026-11-16 对本仓库源码的实测核对，非转述历史文档。
 > 五门禁 2026-11-16 实跑：`moon check --deny-warn` exit 0；`moon build` exit 0；`moon test` **12/12 通过**（黑盒 2 + 白盒 10，零 `#skip`）；`moon fmt --check` exit 0；`moon info` 后 `git diff --exit-code -- pkg.generated.mbti cmd/main/pkg.generated.mbti` exit 0（快照零漂移）。工具链：moon 0.1.20261104 / moonc v0.10.20+65efd5b93 / moonrun 0.1.20261104（本机 Windows x64 native）。
@@ -38,7 +38,7 @@
 **对历史口径的修正**：
 1. 申报口径「8 个公开 API / 14 个 shim」→ 实测 **9 个公开方法 / 15 个生产 shim**（另有 4 个胶水预留签名声明在测试文件，B3/B4）。
 2. 申报口径「15 条有效提交」→ 实测 **16 条**（B19）。
-3. 历史申报口径与 README 曾引用的 `docs/LICENSE-AUDIT-G1.md`、`docs/G2-ALTERNATIVES-EVAL.md`、`docs/LICENSE-AUDIT.md` 等 7 份文档**已被提交 e08affb 删除，docs/ 现为空目录**；G1 事实层清单与 G2 评估的**内容**随删除丢失，仅 README §2/§6 保留结论摘要（B11）。本文不假定这些文件可访问。
+3. 历史申报口径与 README 曾引用的 `docs/LICENSE-AUDIT-G1.md`、`docs/G2-ALTERNATIVES-EVAL.md`、`docs/LICENSE-AUDIT.md` 等 7 份文档**已被提交 e08affb 删除，docs/ 现为空目录**；G1 事实层清单与 G2 评估的**内容**原以为随删除丢失，后经核实 git 历史完整保留（`git show e08affb^:docs/LICENSE-AUDIT-G1.md` / `git show e08affb^:docs/G2-ALTERNATIVES-EVAL.md`），已整合进 `docs/W7-unfreeze-preflight.md` §2/§3 作为 M7-1 输入（2026-11-26）；本文不假定这些文件在工作树可访问。
 4. 「经 InstrumentationBackend trait 切换后端」→ 实测 trait **无实现且签名语义不匹配**，仅为声明性契约（B15）。
 5. README「12/12 通过」与「15 shim / 13 变体」口径经重测**确认正确**，无需修正。
 
@@ -103,7 +103,7 @@
 | W4 | demo 失败退出码 fail-closed | P1 | S | 无（cmd/main 私有） | B18 |
 | W5 | marshal 队列可观察值查询 | P2 | S | 加法：2 个 pub fn | B6（用户侧不可观察） |
 | W6 | L1 性质/截断扫描与变异自检 | P2 | M | 无（仅测试） | B20/B9 |
-| W7 | 真实 devkit 对接与真实 hook（已裁决：选项 A 维持冻结） | P3 | XL | 加法（门禁解冻后） | 真实插桩整体缺失 |
+| W7 | 真实 devkit 对接与真实 hook（2026-11-26 重新裁决：选型 C 解冻，M7-1 用户裁决通过，进入 M7-2） | P3 | XL | 加法（门禁解冻后） | 真实插桩整体缺失 |
 
 ## 5. 工作包详细设计
 
@@ -184,14 +184,16 @@ pub fn Gum::dropped_callbacks(Self) -> Int32 raise GumError   // 累计丢弃（
 - 变异自检：注入 3 类缺陷（回绕检查改加法形式 / dropped 计数恒 0 / drain 在入队线程直接执行闭包），套件必须变红后还原复绿（脚本层，登记命令与日期）。
 **验收**：T-W6-1（截断扫描全前缀零 panic）；T-W6-2（边界值矩阵全断言）；T-W6-3（五条变形律用例）；T-W6-4（变异自检 3 类缺陷均变红、还原复绿，登记证据）。
 
-### W7 真实 devkit 对接与真实 hook（P3/XL，已裁决：选项 A 维持冻结，门禁锁定）
+### W7 真实 devkit 对接与真实 hook（P3/XL，2026-11-26 重新裁决：选型 C 解冻，M7-1 用户裁决通过，进入 M7-2）
 
-**目标**：G1/G2 解冻后把 stub 同构契约接到真实后端，取得真实插桩能力。
-**非目标**：本轮（门禁未过）不获取、不落盘、不链接任何真实二进制；不做 Java hook/frida-core 职责。
-**选项（已裁决：2026-11-16 用户采纳推荐项 A）**：
-- **选项 A（已采纳，当前阶段）**：维持 G1/G2 冻结，零成本；仅维护门禁信号测试与 stub 同构，等待法务终裁。
-- **选项 B**：G2 更小替代路线——ShadowHook（MIT，Android inline hook）真实链接实验；仍缺 GumInvocationListener 等价物，需自研胶水（listener_glue.mbt 契约已预留）；MIT 许可相对干净但法务确认仍须前置；平台限 Android arm 系。
-- **选项 C**：frida-gum devkit 完整路线——wxWindows 3.1 + 15 个 subprojects 组件法务终裁（原清单文件已删，须重建事实层），x86-64 Linux / Android arm64 双平台。
+**目标**：把 stub 同构契约接到真实后端，取得真实插桩能力。
+**非目标**：不做 Java hook/frida-core 职责；真实结论不进 `moon test` 通过计数。
+**选项裁决轨迹**：
+- 2026-11-16 初次裁决采纳推荐项 **A**（维持 G1/G2 冻结，零代码变更）。
+- 2026-11-26 用户重新裁决（项目负责人承担合规责任，授权解锁红线）：选型 **C**，进入 M7-2。详见 `docs/W7-unfreeze-preflight.md`。
+- **选项 A（历史，已替代）**：维持 G1/G2 冻结，零成本。
+- **选项 B（不采纳）**：ShadowHook（MIT，Android inline hook）——仅 Android 且缺 `GumInvocationListener` 等价物，需自研 trampoline 胶水（`listener_glue.mbt` 契约已预留）。
+- **选项 C（当前）**：frida-gum devkit 完整路线——wxWindows 3.1 + 15 个 subprojects 组件（事实层已从 git 历史恢复并整合进 preflight 文档），x86-64 Linux / Android arm64 双平台。
 **里程碑（选项 B/C 通用，每里程碑独立五门禁 + 止损）**：
 - M7-1 法务终裁书面结论（止损：未过 → 回选项 A，零代码变更）；
 - M7-2 devkit/替代库链接冒烟（x86-64 Linux，init/close 真实句柄；止损：链接失败 → 回 stub，门禁信号不变）；
@@ -206,10 +208,10 @@ M0（第 1 日）  W1 文档/自包含清理（零风险）
 M1             W2 错误簿记补齐 + W4 demo fail-closed（安全/可观测缺口）
 M2             W3 地址 hook + trait（已裁决选项 A）+ W5 队列可观察
 M3             W6 L1 性质/截断/变异自检
-M4             W7 真实对接（已裁决选项 A：维持冻结，零代码变更；M7-1..4 待未来解冻）
+M4             W7 真实对接（2026-11-26 重新裁决选型 C 解冻；M7-1 用户裁决通过，M7-2 进行中；真实面保持 SKIPPED）
 ```
 
-排序判据：先零风险文档、再安全缺口、再高价值低成本、最后安全敏感大工程；每包独立提交、独立过五门禁。W3/W7 已于 2026-11-16 裁决（均选项 A）；W7 对应验收行保持「未实现/SKIPPED」，不得预写通过。
+排序判据：先零风险文档、再安全缺口、再高价值低成本、最后安全敏感大工程；每包独立提交、独立过五门禁。W3 已于 2026-11-16 裁决（选项 A）；W7 于 2026-11-16 初裁选项 A、2026-11-26 重裁选型 C 解冻（M7-1 通过）；W7 对应验收行保持「未实现/SKIPPED」，真实结论不得预写通过。
 
 ## 7. 簿记与变更管理
 
