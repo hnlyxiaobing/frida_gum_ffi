@@ -65,32 +65,32 @@ G2 评估（`git show e08affb^:docs/G2-ALTERNATIVES-EVAL.md`）对比了 ShadowH
 | 版本 | frida-gum **17.27.6**（发布 2026-11-25，最新稳定非 pre-release） |
 | 资产 | `frida-gum-devkit-17.27.6-linux-x86_64.tar.xz`（glibc，12.8 MB） |
 | 下载 URL | `https://github.com/frida/frida/releases/download/17.27.6/frida-gum-devkit-17.27.6-linux-x86_64.tar.xz` |
-| SHA-256 | 下载后 `sha256sum` 自算并登记（release 无附属校验文件）；**哈希不符则拒绝执行** |
+| SHA-256 | `bc03338a2cd34fb33422174a0de1166ab6a108417c0815a7cee20fcf5b332722`（2026-11-26 WSL 实算；与 GitHub API 报 size=12817388 字节交叉验证一致；release 无附属校验文件） |
 | musl 变体 | `frida-gum-devkit-17.27.6-linux-x86_64-musl.tar.xz`（仅 Alpine 等 musl 环境备用） |
 
 ### 4.2 仓库外落盘与登记（红线纪律）
 
 - devkit 解压到**仓库外**路径，例如 `~/frida-devkit/17.27.6/`（WSL 内）；**绝不入库**（`_build/` 已 gitignore，devkit 路径在项目外双重保险）。
-- 登记内容写入本文件 §4.4（下载后补）：绝对路径、SHA-256、解压后 `lib/` 与 `include/` 清单、`libfrida-gum.a` 大小。
+- 登记内容已写入本文件 §4.4：落盘路径 `/home/hnlyh/frida-devkit/17.27.6/`（WSL 内，仓库外）、SHA-256、解压清单。
 - 真实链接/冒烟的**结论**只在本文件与 CHANGELOG 登记，不进入 `moon test` 通过计数；对应测试用例保持 `#skip`（L3/R runner 纪律）。
 
 ### 4.3 环境（WSL2 Ubuntu x86-64）
 
-本机 WSL2 Ubuntu（`Linux ... x86_64 GNU/Linux`）可用，但 `gcc`/`moon` 未预装。M7-2 前准备：
-- `sudo apt update && sudo apt install -y build-essential`（gcc/make）
-- 安装 moon 工具链（与仓库 ci.yml 同口径：显式安装 latest）
-- 验证 `gcc --version`、`moon version`、`uname -m` = x86_64
+本机 WSL2 Ubuntu（`Linux Bing 6.18.33.2-microsoft-standard-WSL2 x86_64`，默认用户 `hnlyh`，`systemd=true`）可用。
+- ✅ moon 工具链已装（2026-11-26，与 ci.yml 同口径 latest）：`moon 0.1.20261119 / moonc v0.10.22+124d61d05`，位于 `~/.moon/bin`（与 Windows 侧 v0.10.22 一致）。
+- ⏳ **gcc 待装（阻塞）**：WSL 内无任何 C 编译器（`gcc`/`cc`/`clang` 全无），`apt-get` 可用但 `sudo` 需密码（agent 无法自动输入）→ 需用户手动执行 `sudo apt update && sudo apt install -y build-essential`。
+- 注意：WSL 启动时 `$HOME` 被污染为 Windows 路径（`C:Usershnlyh`），执行 moon/构建前须 `export HOME=/home/hnlyh` 修正。
 
 ### 4.4 链接步骤（执行时填写）
 
 > 以下为计划，M7-2 执行时按实际结果补全。链接失败则触发止损（回 stub，不改门禁信号）。
 
-1. 下载 devkit 到仓库外 → `sha256sum` 核对登记。
-2. 解压，确认 `include/frida-gum.h` 与 `lib/libfrida-gum.a`（或 `.so`）存在。
-3. 摸清 MoonBit `moon.pkg` 的 `link` 语法（`link.native` / `options(link: {...})`），配置 devkit 的 include 路径与静态库。
-4. 新建真实后端 C 文件（如 `real/mb_gum_real.c`），实现 `extern "C"` 声明的 `mb_gum_*` 符号集，内部调用 devkit API（`gum_init_embedded` / `gum_deinit_embedded` / `gum_interceptor_obtain` 等）；与 stub **符号同名**，通过构建配置切换后端。
-5. 冒烟：构建一个最小 MoonBit 可执行，调用 `Gum::init()` / `Gum::close()`，拿到非空真实句柄、退出码 0；失败则排查链接并止损。
-6. 登记：SHA-256、句柄实测、结论（成功/失败+原因）。
+1. ✅ 下载 devkit 到 `/home/hnlyh/frida-devkit/17.27.6/` → `sha256sum` 核对：`bc03338a…`（见 §4.1），与 GitHub 报 size=12817388 交叉一致。
+2. ✅ 解压（`tar -xf`）：结构扁平——`frida-gum.h`（头文件）+ `libfrida-gum.a`（静态库）+ `frida-gum-example.c`（官方示例，金标准）。无独立 include/lib 子目录。
+3. ✅ 摸清 `moon.pkg` link 语法：据 `pkg.schema.json`（moon 仓库）的 `NativeLinkConfig`，字段为 `cc` / `cc-flags` / **`cc-link-flags`**（主可执行文件链接器 flags，传 `-L… -lfrida-gum -lm …`）/ `stub-cc` / **`stub-cc-flags`**（stub 编译 flags，传 `-I…`）。配置形如 `options(link: { "native": { "cc-link-flags": "…", "stub-cc-flags": "-I<devkit>" } })`。官方 example.c 给出链接库全集：`-lfrida-gum -lm -lresolv -latomic -ldl -lrt -pthread`；`gum_make_call_listener(on_enter,on_leave,data,destroy)` 已封装 GObject vtable，无需自研胶水。
+4. ⏳ 新建真实后端 C（`real/mb_gum_real.c`）：实现 `extern "C"` 的 `mb_gum_*` 符号集，init/close/interceptor 走真实 devkit，其余符号先返回契约错误码以满足链接；与 stub **符号同名**，通过构建配置切换后端（默认 stub 不变）。（待 gcc）
+5. ⏳ 冒烟：WSL 沙箱构建最小可执行，`Gum::init()`/`close()` 拿到非空真实句柄、退出码 0；失败则排查并止损。（待 gcc）
+6. ⏳ 登记：句柄实测、结论（成功/失败+原因）。（待 gcc）
 
 ### 4.5 止损纪律
 
