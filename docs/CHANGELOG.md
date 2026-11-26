@@ -2,6 +2,14 @@
 
 本文件登记本仓库全部行为/契约/文档变更。公开 API 冻结基线为 `pkg.generated.mbti`（`moon info` 生成），只允许纯加法；语义变更走新函数新类型防火墙，旧 API 语义永不改变。
 
+## 2026-11-26 · W7 技术债收尾（共享 marshal 提取 + region_at 真实化，零 API 变更）
+
+- **共享 marshal 提取**：`stub/mb_gum_stub.c` 与 `real/mb_gum_real.c` 各自复制的 marshal ring buffer 核心（结构/变量/锁/enqueue/dequeue/clear）提取到 header-only `shared/mb_marshal.h`，两后端共同 include，消除两份复制的漂移风险。非 Windows 走 `pthread_mutex_t`，Windows 走 SRWLOCK（`MB_MARSHAL_LOCK()/UNLOCK()` 宏）。逻辑逐字节对照 stub 原实现，stub 路径 21 用例零改动全绿（防火墙验证提取零行为差异）。
+- **region_at 真实化**：real 后端 `mb_gum_region_at` 由降级返回 `MB_ERR_GENERIC`(8) 改为解析 `/proc/self/maps`（Linux/Android 通用，不依赖 devkit 全量枚举 API）：lazy 缓存 `GPtrArray *real_regions`（元素 `struct real_region{base,end,prot,path[256]}`），按 index 序列化与 `internal.mbt` 解析器字节级同构的记录；`deinit_embedded` 释放缓存；文件不可读返回空数组不崩溃。
+- **WSL 沙箱冒烟**（`~/frida_w7`，仓库外副本，已清理）：real 后端 `moon build` exit 0；`moon run cmd/main` **19/19 PASS**——M7-3 原 16 项（验证 marshal 提取零差异）+ 新增 3 项 region 断言（`regions count >= 1` / `region0 base < end` / `at least one readable region exists`，验证 `/proc/self/maps` 解析与序列化正确）。详见 `docs/W7-unfreeze-preflight.md` §5.3。
+- **零 API / 契约变更**：`pkg.generated.mbti` 与 `cmd/main/pkg.generated.mbti` 零漂移（`region_at` 是私有 shim 不导出，marshal 提取不碰 `.mbt`）；Windows 五门禁全绿（check/build/test 21-21/fmt/info）。
+- **默认构建不变**：根 `moon.pkg` 仍指向 stub；real 后端与 devkit 仍为 opt-in（仓库外，仅 WSL 沙箱切配，切配不入库）。`region_at` 不再是已知限制（M7-3 登记的降级项已消除）。
+
 ## 2026-11-26 · W7 M7-3 真实 hook + E1 跨线程验证成功（B23 POSIX 缺口填补，止损未触发）
 
 - **M7-3 达成**：在 WSL2 Ubuntu x86-64 沙箱（`~/frida_m73`，仓库外副本，已清理）中切换 `moon.pkg` 到 `real/mb_gum_real.c` + `link.native`（切配同 M7-2），把 M7-2 仅 init/close 的真实后端推进到**真实 hook**，并在 POSIX 多线程下实测 E1 不变式。

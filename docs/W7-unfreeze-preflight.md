@@ -1,6 +1,6 @@
 # W7 解冻前置飞行检查（M7-1 裁决 + M7-2 计划）
 
-> 建立：**2026-11-26** ｜ 状态：**M7-1 用户裁决通过（选型 C，红线解锁）；M7-2 冒烟成功（moon 链接 devkit + init/close 真实句柄，止损未触发）；M7-3 真实 hook + E1 跨线程验证成功（B23 POSIX 缺口填补，止损未触发）；进入 M7-4 评估**
+> 建立：**2026-11-26** ｜ 状态：**M7-1 用户裁决通过（选型 C，红线解锁）；M7-2 冒烟成功（moon 链接 devkit + init/close 真实句柄，止损未触发）；M7-3 真实 hook + E1 跨线程验证成功（B23 POSIX 缺口填补，止损未触发）；W7 技术债收尾（共享 marshal 提取 + region_at 真实化）已完成；进入 M7-4 评估**
 > 关联：`2026-11-16-gated-instrumentation-dev-plan.md` §3 硬约束 4/5、§4 W7；`2026-11-16-test-system-design.md` §5 F-D 红线、§10 L3/R runner；`CHANGELOG.md`。
 > 本文件是 W7 解冻的**决策留痕与执行计划**，不是法律意见；G1 兼容性标注一律为 `[推断]`。
 
@@ -115,9 +115,9 @@ M7-2 已落地 4 个真实符号（`init_embedded`/`deinit_embedded`/`intercepto
 - **符号解析**：遍历 `gum_module_map_new()` 各 module 调 `gum_module_find_export_by_name`；未找到 → `MB_ERR_UNKNOWN_SYMBOL`(1)。
 - **memory_read / memory_write**：`gum_memory_read`（返回 malloc 缓冲，`g_free` 释放）/ `gum_memory_write`；失败映射契约错误码。
 - **enumerate_modules / module_at / modules_free**：缓存 `gum_module_map_new()` + `gum_module_map_get_values()`；`module_at` 用 `gum_module_get_range()` → `range->base_address`/`.size` 序列化（注：`gum_module_get_base_address`/`get_size` 在 17.27.6 **不存在**，曾致 undefined reference 链接失败，已修正）。
-- **region_at（降级）**：devkit 无全量区间枚举 API（仅单地址 `gum_memory_query_region`），暂返回 `MB_ERR_GENERIC`(8)，契约层 `regions` 映射为 `DevkitError`；后续 M7-4+ 评估 `/proc/self/maps` 解析或 devkit 全区间 API。降级已在本文件与 CHANGELOG 留痕，不伪装为成功。
+- **region_at（真实化，W7 技术债收尾）**：devkit 无全量区间枚举 API（仅单地址 `gum_memory_query_region`），改为解析 `/proc/self/maps`（Linux/Android 通用，与 devkit 无关）：lazy 缓存 `GPtrArray *real_regions`（元素 `struct real_region{base,end,prot,path[256]}`），首次调用 `real_parse_maps()` 扫描 `/proc/self/maps`，按 index 序列化与 `internal.mbt` 解析器字节级同构的记录（`base` u64 / `end` u64 / `prot` u8 / `path_len` u16 / `path`）；index 越界返回 `0`（枚举结束），未初始化返回 `5`，缓冲不足返回 `6`；文件不可读时返回空数组不崩溃；`deinit_embedded` 释放缓存。
 - **current_context**：从 `GumInvocationContext` 取 `thread_id`/`depth`/args/return，序列化 50 字节记录（与 `internal.mbt` 解析器字节级同构）。
-- **marshal_pending / marshal_dropped / marshal_drain**：真实 ring buffer `mb_marshal_q[256]` + `pthread_mutex_t`；`on_enter`/`on_leave`（devkit 在**被钩线程**回调）**只**调 `mb_fill_record` + `mb_marshal_enqueue`，**绝不触碰 MoonBit closure**；`marshal_drain` 在 owner 线程运行，恢复 `mb_ctx` 后调 `cb(closure)`。
+- **marshal_pending / marshal_dropped / marshal_drain**：ring buffer 核心（结构/变量/锁/enqueue/dequeue/clear）已提取到 header-only `shared/mb_marshal.h`，stub 与 real 两后端共同 include，消除两份复制的漂移风险（W7 技术债收尾）；非 Windows 走 `pthread_mutex_t`，Windows 走 SRWLOCK（`MB_MARSHAL_LOCK()/UNLOCK()` 宏）。`on_enter`/`on_leave`（devkit 在**被钩线程**回调）**只**调 `mb_fill_record` + `mb_marshal_enqueue`，**绝不触碰 MoonBit closure**；`marshal_drain` 在 owner 线程运行，恢复 `mb_ctx` 后调 `cb(closure)`。逻辑逐字节对照 stub 原实现，stub 路径 21 用例零改动全绿，证明提取零行为差异。
 
 > **E1 纪律（测试设计 §5 F-D 红线）**：被钩线程绝不能执行 MoonBit closure——MoonBit 运行时非线程安全，且 closure 可能重入 hook API 造成死锁/损坏。本实现用 marshal 队列解耦：被钩线程 enqueue 原始字节，owner 线程 drain 才调 closure。
 
@@ -157,6 +157,23 @@ ALL M7-3 SMOKE CHECKS PASSED (real backend, E1 cross-thread, B23)
 **结论**：M7-3 成功，止损未触发。E1 在真实 POSIX 多线程下**首次实测通过**，B23（测试设计 §10「stub 单线程确定性模拟，E1 跨线程从未实测」缺口）填补。`region_at` 降级为已知限制，登记待后续（不阻塞 W7）。
 
 > 沙箱纪律：冒烟驱动（`main.mbt` / `smoke_helper.c`）是沙箱临时文件，已随 `~/frida_m73` 清理，**不入库**；真实结论不进 `moon test` 计数，L3/R runner 仍 SKIPPED。结论仅在本文件与 CHANGELOG 留痕。
+
+### 5.3 W7 技术债收尾冒烟（共享 marshal 提取 + region_at 真实化，`~/frida_w7`，已清理）
+
+切配同 M7-3（real 后端 + `link.native`）。冒烟驱动在 M7-3 16 项基础上新增 3 项 region 断言；`smoke_helper.c` 的 tid 口径统一为 `pthread_self()`（与 real 后端 `mb_thread_id()` 一致，避免内核 TID 与 pthread 句柄口径不一致的误报）。
+
+**实测输出（`moon run cmd/main`，exit 0）**：M7-3 原 16 项全 PASS（验证 marshal 提取到 `shared/mb_marshal.h` 零行为差异），并新增：
+
+```
+PASS: regions count >= 1
+PASS: region0 base < end
+PASS: at least one readable region exists
+ALL W7 TECHDEBT SMOKE CHECKS PASSED (real backend, shared marshal + real region_at)
+```
+
+**证据**：`regions count >= 1` 证明 `/proc/self/maps` 解析成功（此前降级返回 `MB_ERR_GENERIC` 会在契约层 raise，不可能得到非空数组）；`region0 base < end` + `at least one readable region exists` 证明序列化的 `base`/`end`/`protection` 字段与 `internal.mbt` 解析器字节级同构、数据合理。
+
+**结论**：W7 技术债收尾完成——marshal ring buffer 核心去重（`shared/mb_marshal.h` 双后端共用），`region_at` 由降级改为真实实现；stub 路径 21 用例防火墙零改动全绿，real 后端 19/19 冒烟 PASS。`region_at` 不再是已知限制。
 
 ---
 

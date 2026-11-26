@@ -108,6 +108,7 @@
  */
 #define MB_CTX_HEADER_SIZE 25
 #define MB_CTX_MAX_ARGS 2
+#include "../shared/mb_marshal.h"
 
 /* module record: u16 name_len, name, u16 path_len, path, u64 base, u64 size */
 /* region record: u64 base, u64 end, u8 prot, u16 path_len, path */
@@ -211,40 +212,7 @@ struct mb_ctx {
 static struct mb_ctx mb_ctx;
 static int32_t mb_depth = 0;
 
-/* ===================== marshal 队列（被钩线程 → owner 线程） ===================== */
-
-/* 队列项：被钩线程观测到的一次调用上下文（浅拷贝，无任何 MoonBit 指针）。 */
-struct mb_marshal_record {
-  uint64_t hook_id;
-  uint8_t point;
-  uint8_t source; /* MB_MARSHAL_SRC_HOOK / MB_MARSHAL_SRC_GLUE */
-  int32_t depth;
-  uint64_t thread_id;
-  uint64_t fn_addr;
-  int32_t argc;
-  uint64_t args[MB_CTX_MAX_ARGS];
-  uint8_t has_ret;
-  uint64_t ret;
-};
-
-#define MB_MARSHAL_CAPACITY 256
-
-static struct mb_marshal_record mb_marshal_q[MB_MARSHAL_CAPACITY];
-static int32_t mb_marshal_head = 0;
-static int32_t mb_marshal_tail = 0;
-static int32_t mb_marshal_count = 0;
-static int32_t mb_marshal_dropped = 0;
-
-/* 队列互斥（被钩线程入队 / owner 线程出队）。 */
-#ifdef _WIN32
-static SRWLOCK mb_marshal_lock = SRWLOCK_INIT;
-#define MB_MARSHAL_LOCK() AcquireSRWLockExclusive(&mb_marshal_lock)
-#define MB_MARSHAL_UNLOCK() ReleaseSRWLockExclusive(&mb_marshal_lock)
-#else
-static pthread_mutex_t mb_marshal_lock = PTHREAD_MUTEX_INITIALIZER;
-#define MB_MARSHAL_LOCK() pthread_mutex_lock(&mb_marshal_lock)
-#define MB_MARSHAL_UNLOCK() pthread_mutex_unlock(&mb_marshal_lock)
-#endif
+/* marshal ring buffer 核心（结构/变量/锁/enqueue/dequeue/clear）见 shared/mb_marshal.h。 */
 
 /* ===================== listener vtable 胶水（接口预留） ===================== */
 
@@ -323,13 +291,6 @@ static void mb_release_hook(struct mb_hook *h) {
     h->cb = NULL;
   }
   h->active = 0;
-}
-
-/* 清空 marshal 队列（关闭/重置时丢弃未派发事件；调用方须持锁或在单线程点调用）。 */
-static void mb_marshal_clear_locked(void) {
-  mb_marshal_head = 0;
-  mb_marshal_tail = 0;
-  mb_marshal_count = 0;
 }
 
 /* 释放全部 listener 胶水及其 #owned 闭包（关闭/重置路径，成对释放不二次释放）。 */
@@ -796,37 +757,10 @@ int32_t mb_gum_current_context(uint8_t *dst, int32_t capacity) {
 
 /* ===================== marshal 派发（E1：被钩线程 → owner 线程） ===================== */
 
-/* 记录来源：hook 直调测试缝 / listener vtable 胶水。 */
-#define MB_MARSHAL_SRC_HOOK 1
+/* 记录来源：hook 直调测试缝 / listener vtable 胶水。
+ * MB_MARSHAL_SRC_HOOK 由 shared/mb_marshal.h 定义；SRC_GLUE 为 stub 特有。
+ * mb_marshal_enqueue / _dequeue / _clear_locked 亦由共享头提供。 */
 #define MB_MARSHAL_SRC_GLUE 2
-
-static int32_t mb_marshal_enqueue(const struct mb_marshal_record *r) {
-  MB_MARSHAL_LOCK();
-  if (mb_marshal_count >= MB_MARSHAL_CAPACITY) {
-    mb_marshal_dropped++; /* 队列满：事件丢弃并计数，绝不阻塞被钩线程 */
-    MB_MARSHAL_UNLOCK();
-    return MB_ERR_BUFFER;
-  }
-  mb_marshal_q[mb_marshal_tail] = *r;
-  mb_marshal_tail = (mb_marshal_tail + 1) % MB_MARSHAL_CAPACITY;
-  mb_marshal_count++;
-  MB_MARSHAL_UNLOCK();
-  return MB_GUM_OK;
-}
-
-/* 1 = 出队一条，0 = 队列空。 */
-static int32_t mb_marshal_dequeue(struct mb_marshal_record *r) {
-  MB_MARSHAL_LOCK();
-  if (mb_marshal_count == 0) {
-    MB_MARSHAL_UNLOCK();
-    return 0;
-  }
-  *r = mb_marshal_q[mb_marshal_head];
-  mb_marshal_head = (mb_marshal_head + 1) % MB_MARSHAL_CAPACITY;
-  mb_marshal_count--;
-  MB_MARSHAL_UNLOCK();
-  return 1;
-}
 
 /* 浅拷贝上下文（无任何 MoonBit 指针），可在任意线程执行。 */
 static void mb_fill_record(

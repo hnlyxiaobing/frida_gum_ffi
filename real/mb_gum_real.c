@@ -17,8 +17,9 @@
  * （MoonBit 侧解析与断言按此写定，公共 API 冻结）。E1 不变量：被钩线程只入队
  * （纯 C），MoonBit 闭包只在 owner 线程 mb_gum_marshal_drain 中执行。
  *
- * 范围（M7-3）：18 个生产符号全部真实化。region_at 因 devkit 无全量枚举 API，
- * 降级返回错误码 8（见 docs 登记），不阻塞 E1 核心验证。
+ * 范围：18 个生产符号全部真实化。region_at 解析 /proc/self/maps（devkit 无全量
+ * 枚举 API，故用 procfs；Linux/Android 通用）。marshal ring buffer 核心提取至
+ * shared/mb_marshal.h，与 stub 共享以消除两份复制的漂移风险。
  */
 #include <stdint.h>
 #include <string.h>
@@ -44,7 +45,7 @@
 
 #define MB_CTX_HEADER_SIZE 25
 #define MB_CTX_MAX_ARGS 2
-#define MB_MARSHAL_CAPACITY 256
+#include "../shared/mb_marshal.h"
 #define MB_MAX_HOOKS 8
 
 typedef void (*mb_closure_fn)(void *closure);
@@ -69,27 +70,7 @@ struct mb_ctx {
 static struct mb_ctx mb_ctx;
 static int32_t mb_depth = 0;
 
-/* ---- marshal 队列（被钩线程 → owner 线程，E1）---- */
-struct mb_marshal_record {
-  uint64_t hook_id;
-  uint8_t point;
-  uint8_t source; /* MB_MARSHAL_SRC_HOOK */
-  int32_t depth;
-  uint64_t thread_id;
-  uint64_t fn_addr;
-  int32_t argc;
-  uint64_t args[MB_CTX_MAX_ARGS];
-  uint8_t has_ret;
-  uint64_t ret;
-};
-#define MB_MARSHAL_SRC_HOOK 1
-
-static struct mb_marshal_record mb_marshal_q[MB_MARSHAL_CAPACITY];
-static int32_t mb_marshal_head = 0;
-static int32_t mb_marshal_tail = 0;
-static int32_t mb_marshal_count = 0;
-static int32_t mb_marshal_dropped = 0;
-static pthread_mutex_t mb_marshal_lock = PTHREAD_MUTEX_INITIALIZER;
+/* marshal ring buffer 核心（结构/变量/锁/enqueue/dequeue/clear）见 shared/mb_marshal.h。 */
 
 /* ---- real hook 表 ---- */
 struct real_hook {
@@ -107,6 +88,15 @@ static uint64_t real_next_hook_id = 1;
 static GumModuleMap *real_modules = NULL;
 static GPtrArray *real_module_values = NULL;
 static int real_modules_token = 0;
+
+/* ---- regions 枚举缓存（/proc/self/maps 快照，lazy 解析）---- */
+struct real_region {
+  uint64_t base;
+  uint64_t end;
+  uint8_t prot;
+  char path[256];
+};
+static GPtrArray *real_regions = NULL;
 
 /* ===================== 内部工具 ===================== */
 
@@ -186,40 +176,7 @@ static void real_release_all_hooks(void) {
   }
 }
 
-/* ===================== marshal 队列 ===================== */
-
-static int32_t mb_marshal_enqueue(const struct mb_marshal_record *r) {
-  pthread_mutex_lock(&mb_marshal_lock);
-  if (mb_marshal_count >= MB_MARSHAL_CAPACITY) {
-    mb_marshal_dropped++; /* 队列满：丢弃计数，绝不阻塞被钩线程 */
-    pthread_mutex_unlock(&mb_marshal_lock);
-    return MB_ERR_BUFFER;
-  }
-  mb_marshal_q[mb_marshal_tail] = *r;
-  mb_marshal_tail = (mb_marshal_tail + 1) % MB_MARSHAL_CAPACITY;
-  mb_marshal_count++;
-  pthread_mutex_unlock(&mb_marshal_lock);
-  return MB_GUM_OK;
-}
-
-static int32_t mb_marshal_dequeue(struct mb_marshal_record *r) {
-  pthread_mutex_lock(&mb_marshal_lock);
-  if (mb_marshal_count == 0) {
-    pthread_mutex_unlock(&mb_marshal_lock);
-    return 0;
-  }
-  *r = mb_marshal_q[mb_marshal_head];
-  mb_marshal_head = (mb_marshal_head + 1) % MB_MARSHAL_CAPACITY;
-  mb_marshal_count--;
-  pthread_mutex_unlock(&mb_marshal_lock);
-  return 1;
-}
-
-static void mb_marshal_clear_locked(void) {
-  mb_marshal_head = 0;
-  mb_marshal_tail = 0;
-  mb_marshal_count = 0;
-}
+/* marshal enqueue/dequeue/clear 由 shared/mb_marshal.h 提供（MB_MARSHAL_LOCK 宏）。 */
 
 /* 浅拷贝上下文（无任何 MoonBit 指针），可在任意线程执行。 */
 static void mb_fill_record(
@@ -311,9 +268,9 @@ void *mb_gum_init_embedded(void) {
   mb_state = MB_ST_ACTIVE;
   mb_depth = 0;
   mb_marshal_dropped = 0;
-  pthread_mutex_lock(&mb_marshal_lock);
+  MB_MARSHAL_LOCK();
   mb_marshal_clear_locked();
-  pthread_mutex_unlock(&mb_marshal_lock);
+  MB_MARSHAL_UNLOCK();
   return (void *)&mb_runtime_token;
 }
 
@@ -328,9 +285,13 @@ void mb_gum_deinit_embedded(void *runtime) {
     real_modules = NULL;
     real_module_values = NULL;
   }
-  pthread_mutex_lock(&mb_marshal_lock);
+  if (real_regions != NULL) {
+    g_ptr_array_free(real_regions, TRUE);
+    real_regions = NULL;
+  }
+  MB_MARSHAL_LOCK();
   mb_marshal_clear_locked();
-  pthread_mutex_unlock(&mb_marshal_lock);
+  MB_MARSHAL_UNLOCK();
   mb_state = MB_ST_UNINIT;
   gum_deinit_embedded();
 }
@@ -632,18 +593,105 @@ void mb_gum_modules_free(void *modules) {
   }
 }
 
+/* 跳过 /proc/self/maps 行的前 n 个空格分隔字段，返回剩余（path 起点或行尾）。 */
+static char *real_maps_skip_fields(char *line, int n) {
+  int fields = 0;
+  char *p = line;
+  while (*p && fields < n) {
+    if (*p == ' ') {
+      fields++;
+      while (*p == ' ') p++;
+    } else {
+      p++;
+    }
+  }
+  return p;
+}
+
+/* 解析 /proc/self/maps 填充 real_regions（lazy，首次 region_at 调用）。
+ * 文件不可读 → 空数组，不崩溃。行格式：start-end perms offset dev inode [path]。 */
+static void real_parse_maps(void) {
+  FILE *f;
+  char line[1024];
+  real_regions = g_ptr_array_new_with_free_func(g_free);
+  f = fopen("/proc/self/maps", "r");
+  if (f == NULL) {
+    return;
+  }
+  while (fgets(line, (int)sizeof(line), f) != NULL) {
+    struct real_region *reg;
+    unsigned long long start = 0, end = 0;
+    char perms[8] = {0};
+    int nfield;
+    char *path_start;
+    size_t plen;
+    nfield = sscanf(line, "%llx-%llx %7s %*s %*s %*s", &start, &end, perms);
+    if (nfield < 2) {
+      continue;
+    }
+    reg = (struct real_region *)g_malloc0(sizeof(struct real_region));
+    reg->base = (uint64_t)start;
+    reg->end = (uint64_t)end;
+    reg->prot = 0;
+    if (perms[0] == 'r') reg->prot |= 1;
+    if (perms[1] == 'w') reg->prot |= 2;
+    if (perms[2] == 'x') reg->prot |= 4;
+    path_start = real_maps_skip_fields(line, 5);
+    plen = strlen(path_start);
+    while (plen > 0 && (path_start[plen - 1] == '\n' || path_start[plen - 1] == '\r')) {
+      path_start[--plen] = '\0';
+    }
+    while (*path_start == ' ') {
+      path_start++;
+      plen--;
+    }
+    if (plen >= sizeof(reg->path)) {
+      plen = sizeof(reg->path) - 1;
+    }
+    memcpy(reg->path, path_start, plen);
+    reg->path[plen] = '\0';
+    g_ptr_array_add(real_regions, reg);
+  }
+  fclose(f);
+}
+
 MOONBIT_FFI_EXPORT
 int32_t mb_gum_region_at(int32_t index, uint8_t *dst, int32_t capacity) {
-  /* M7-3 降级：devkit 无全量内存区间枚举 API（仅有 gum_memory_query_region
-   * 单地址查询），返回 generic 错误码。MoonBit 侧映射为对应 GumError，
-   * 不崩溃。真实实现留待后续（/proc/self/maps 解析或 devkit 新 API）。 */
-  (void)index;
-  (void)dst;
-  (void)capacity;
+  struct real_region *reg;
+  uint8_t *p;
+  uint32_t path_len;
+  uint32_t need;
   if (mb_state != MB_ST_ACTIVE) {
     return MB_ERR_NOT_INITIALIZED;
   }
-  return MB_ERR_GENERIC;
+  if (!mb_buf_ok(dst, capacity)) {
+    return MB_ERR_BUFFER;
+  }
+  if (real_regions == NULL) {
+    real_parse_maps();
+  }
+  if (index < 0 || index >= (int32_t)real_regions->len) {
+    return 0; /* 枚举结束 */
+  }
+  reg = (struct real_region *)g_ptr_array_index(real_regions, (guint)index);
+  path_len = (uint32_t)strlen(reg->path);
+  need = 8 + 8 + 1 + 2 + path_len; /* 19 + path_len */
+  if (need > (uint32_t)capacity) {
+    return MB_ERR_BUFFER;
+  }
+  p = dst;
+  mb_put_u64(p, reg->base);
+  p += 8;
+  mb_put_u64(p, reg->end);
+  p += 8;
+  *p = reg->prot;
+  p += 1;
+  mb_put_u16(p, (uint16_t)path_len);
+  p += 2;
+  if (path_len > 0) {
+    memcpy(p, reg->path, path_len);
+  }
+  return 1;
 }
 
 MOONBIT_FFI_EXPORT
@@ -689,9 +737,9 @@ int32_t mb_gum_marshal_pending(void) {
   if (mb_state != MB_ST_ACTIVE) {
     return -MB_ERR_NOT_INITIALIZED;
   }
-  pthread_mutex_lock(&mb_marshal_lock);
+  MB_MARSHAL_LOCK();
   n = mb_marshal_count;
-  pthread_mutex_unlock(&mb_marshal_lock);
+  MB_MARSHAL_UNLOCK();
   return n;
 }
 
