@@ -1,6 +1,6 @@
 # W7 解冻前置飞行检查（M7-1 裁决 + M7-2 计划）
 
-> 建立：**2026-11-26** ｜ 状态：**M7-1 已由用户裁决通过（承担合规责任），选型 C，红线解锁，进入 M7-2**
+> 建立：**2026-11-26** ｜ 状态：**M7-1 用户裁决通过（选型 C，红线解锁）；M7-2 冒烟成功（moon 链接 devkit + init/close 真实句柄，止损未触发）；进入 M7-3**
 > 关联：`2026-11-16-gated-instrumentation-dev-plan.md` §3 硬约束 4/5、§4 W7；`2026-11-16-test-system-design.md` §5 F-D 红线、§10 L3/R runner；`CHANGELOG.md`。
 > 本文件是 W7 解冻的**决策留痕与执行计划**，不是法律意见；G1 兼容性标注一律为 `[推断]`。
 
@@ -88,9 +88,12 @@ G2 评估（`git show e08affb^:docs/G2-ALTERNATIVES-EVAL.md`）对比了 ShadowH
 1. ✅ 下载 devkit 到 `/home/hnlyh/frida-devkit/17.27.6/` → `sha256sum` 核对：`bc03338a…`（见 §4.1），与 GitHub 报 size=12817388 交叉一致。
 2. ✅ 解压（`tar -xf`）：结构扁平——`frida-gum.h`（头文件）+ `libfrida-gum.a`（静态库）+ `frida-gum-example.c`（官方示例，金标准）。无独立 include/lib 子目录。
 3. ✅ 摸清 `moon.pkg` link 语法：据 `pkg.schema.json`（moon 仓库）的 `NativeLinkConfig`，字段为 `cc` / `cc-flags` / **`cc-link-flags`**（主可执行文件链接器 flags，传 `-L… -lfrida-gum -lm …`）/ `stub-cc` / **`stub-cc-flags`**（stub 编译 flags，传 `-I…`）。配置形如 `options(link: { "native": { "cc-link-flags": "…", "stub-cc-flags": "-I<devkit>" } })`。官方 example.c 给出链接库全集：`-lfrida-gum -lm -lresolv -latomic -ldl -lrt -pthread`；`gum_make_call_listener(on_enter,on_leave,data,destroy)` 已封装 GObject vtable，无需自研胶水。
-4. ⏳ 新建真实后端 C（`real/mb_gum_real.c`）：实现 `extern "C"` 的 `mb_gum_*` 符号集，init/close/interceptor 走真实 devkit，其余符号先返回契约错误码以满足链接；与 stub **符号同名**，通过构建配置切换后端（默认 stub 不变）。（待 gcc）
-5. ⏳ 冒烟：WSL 沙箱构建最小可执行，`Gum::init()`/`close()` 拿到非空真实句柄、退出码 0；失败则排查并止损。（待 gcc）
-6. ⏳ 登记：句柄实测、结论（成功/失败+原因）。（待 gcc）
+4. ✅ 新建真实后端 C（`real/mb_gum_real.c`，已提交 `fd0112d`）：18 个生产符号，init/close/interceptor/transaction 走真实 devkit，其余 14 个返回契约错误码满足链接；与 stub 符号同名，默认 `moon.pkg` 仍指向 stub（real 不参与默认编译）。
+5. ✅ 冒烟（WSL 沙箱 `~/frida_m72`，副本不污染主树）：切换 `moon.pkg` 到 real + 配置 `link.native`（根包 `stub-cc-flags: -I<devkit>`，cmd/main `cc-link-flags: -L<devkit> -lfrida-gum -lm -lresolv -latomic -ldl -lrt -pthread`），最小 main 仅调 `Gum::init()`/`close()`。
+   - **`moon build` exit 0**：编译 `real/mb_gum_real.c`（`frida-gum.h` 解析成功）+ 链接 `libfrida-gum.a` 成功 → 证明 MoonBit `link.native` 配置生效（package.html 「link 不支持 native」系过时描述）。
+   - **`moon run cmd/main` exit 0**：输出 `Gum::init() OK, runtime/interceptor from real devkit` → `Gum::close() OK`。runtime=`&mb_runtime_token`（非空）、interceptor=`gum_interceptor_obtain()` 返回非 NULL（`mb_gum_transaction` 校验 `!= NULL` 通过且 devkit 未崩溃）。
+   - 旁证：纯 `gcc` 编译运行官方 `frida-gum-example.c` 亦成功（真实 hook `open`/`close`，listener 捕获 4 次调用，detach 后停止，exit 0）→ devkit 实物 + 真实插桩在 WSL Linux x86-64 可用（为 M7-3 铺路）。
+6. ✅ 结论：**M7-2 冒烟成功，止损未触发**。主包冻结契约（`Gum::init`/`close`）可无缝接到真实 devkit，无需改 `.mbt`。默认构建仍用 stub（防火墙 21/21 绿）；real 后端为 opt-in 分支。
 
 ### 4.5 止损纪律
 
@@ -114,6 +117,6 @@ G2 评估（`git show e08affb^:docs/G2-ALTERNATIVES-EVAL.md`）对比了 ShadowH
 | 里程碑 | 内容 | 环境 | 状态 |
 |---|---|---|---|
 | M7-1 | 法务/用户终裁 | — | ✅ 用户裁决通过（2026-11-26） |
-| M7-2 | devkit 链接冒烟（init/close 真实句柄） | WSL2 Ubuntu x86-64 | 🔄 进行中 |
-| M7-3 | 真实 hook + E1 真实被钩线程验证（补 B23 POSIX 缺口） | WSL2 Ubuntu x86-64 | ⏳ 待 M7-2 |
+| M7-2 | devkit 链接冒烟（init/close 真实句柄） | WSL2 Ubuntu x86-64 | ✅ 成功（2026-11-26） |
+| M7-3 | 真实 hook + E1 真实被钩线程验证（补 B23 POSIX 缺口） | WSL2 Ubuntu x86-64 | 🔄 进行中 |
 | M7-4 | Android arm64 真实 hook（仓库外样本 + SHA-256 + SKIPPED） | Android arm64 设备/模拟器 | ⏳ 待评估环境 |

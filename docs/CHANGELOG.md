@@ -2,6 +2,15 @@
 
 本文件登记本仓库全部行为/契约/文档变更。公开 API 冻结基线为 `pkg.generated.mbti`（`moon info` 生成），只允许纯加法；语义变更走新函数新类型防火墙，旧 API 语义永不改变。
 
+## 2026-11-26 · W7 M7-2 冒烟成功（moon 链接真实 devkit + init/close 真实句柄，止损未触发）
+
+- **M7-2 达成**：在 WSL2 Ubuntu x86-64 沙箱中，切换 `moon.pkg` 到 `real/mb_gum_real.c` + 配置 `link.native`（根包 `stub-cc-flags: -I<devkit>`，`cmd/main` `cc-link-flags: -L<devkit> -lfrida-gum -lm -lresolv -latomic -ldl -lrt -pthread`），最小可执行仅调 `Gum::init()`/`close()`。
+- **实测结果**：`moon build` exit 0（`frida-gum.h` 解析 + 链接 `libfrida-gum.a` 成功）→ 证明 MoonBit `link.native` 配置生效；`moon run cmd/main` exit 0，输出 `Gum::init() OK` → `Gum::close() OK`，runtime/interceptor 为真实非空句柄。旁证：纯 gcc 跑官方 `frida-gum-example.c` 亦成功（真实 hook open/close，listener 捕获 4 次调用）。
+- **止损未触发**：链接成功，无需回 stub；主包冻结契约（`Gum::init`/`close`）无缝接真实 devkit，未改任何 `.mbt`。
+- **默认构建不变**：根 `moon.pkg` 仍指向 stub，旧 21 用例防火墙零改动全绿；real 后端为 opt-in 分支（devkit 仓库外，仅 WSL 沙箱切配，未入库切配）。
+- **新增产出**：`real/mb_gum_real.c`（18 生产符号，提交 `fd0112d`）；`docs/W7-unfreeze-preflight.md` §4.4 步骤 1-6 全部 ✅、§6 M7-2 标记完成、状态行进入 M7-3。
+- 零 API / 契约变更：`pkg.generated.mbti` 零漂移（real 后端不参与默认构建的接口生成）。
+
 ## 2026-11-26 · W7 解冻启动（M7-1 用户裁决通过，选型 C，进入 M7-2，零代码变更）
 
 - **2026-11-26 用户裁决**（项目负责人承担合规责任）：知悉 wxWindows 3.1 + 15 组件含 LGPL-2.1×5 / GPL-2 隐患的风险，授权解锁许可红线，进入 M7-2；替代 2026-11-16 的选项 A 冻结裁决。若后续取得正式法律意见与本裁决冲突，以法律意见为准并重新评估。
