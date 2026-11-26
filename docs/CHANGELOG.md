@@ -2,6 +2,13 @@
 
 本文件登记本仓库全部行为/契约/文档变更。公开 API 冻结基线为 `pkg.generated.mbti`（`moon info` 生成），只允许纯加法；语义变更走新函数新类型防火墙，旧 API 语义永不改变。
 
+## 2026-11-26 · W7 阶段收尾——M7-4 Android arm64 标记为环境阻塞（本轮工作结束，零代码变更）
+
+- **W7 解冻已完成**：M7-1（用户裁决选型 C，红线解锁）/ M7-2（devkit 链接冒烟，init/close 真实句柄）/ M7-3（真实 hook + E1 跨线程验证，B23 POSIX 缺口填补）+ W7 技术债收尾（共享 marshal 提取到 `shared/mb_marshal.h` + real 后端 `region_at` 真实化解析 `/proc/self/maps`，提交 `564c0fe`）。所有里程碑均通过 Windows 五门禁（21/21，两个 `.mbti` 零漂移）与 WSL 沙箱 real 后端冒烟（M7-3 16/16 + 技术债 19/19）。
+- **M7-4 标记为环境阻塞**：探测确认本机无 Android 工具链——`adb` / `emulator` / `ndk-build` 均不存在，`ANDROID_HOME` / `ANDROID_SDK_ROOT` / `NDK_HOME` 环境变量未设，常见 SDK/NDK 路径全空。M7-4（Android arm64 真实 hook）待设备/模拟器 + NDK 就绪后启动。
+- **止损/红线纪律不变**：真实结论永不进入 `moon test` 通过计数（L3/R runner 保持 SKIPPED）；stub 路径旧 21 用例防火墙零改动全绿；devkit 不入库，切配不入库。
+- 零代码/契约变更：本条目仅状态登记，不修改 `.mbt` / `.c` / `moon.pkg`。
+
 ## 2026-11-26 · W7 技术债收尾（共享 marshal 提取 + region_at 真实化，零 API 变更）
 
 - **共享 marshal 提取**：`stub/mb_gum_stub.c` 与 `real/mb_gum_real.c` 各自复制的 marshal ring buffer 核心（结构/变量/锁/enqueue/dequeue/clear）提取到 header-only `shared/mb_marshal.h`，两后端共同 include，消除两份复制的漂移风险。非 Windows 走 `pthread_mutex_t`，Windows 走 SRWLOCK（`MB_MARSHAL_LOCK()/UNLOCK()` 宏）。逻辑逐字节对照 stub 原实现，stub 路径 21 用例零改动全绿（防火墙验证提取零行为差异）。

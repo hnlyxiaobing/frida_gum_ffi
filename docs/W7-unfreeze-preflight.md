@@ -1,6 +1,6 @@
 # W7 解冻前置飞行检查（M7-1 裁决 + M7-2 计划）
 
-> 建立：**2026-11-26** ｜ 状态：**M7-1 用户裁决通过（选型 C，红线解锁）；M7-2 冒烟成功（moon 链接 devkit + init/close 真实句柄，止损未触发）；M7-3 真实 hook + E1 跨线程验证成功（B23 POSIX 缺口填补，止损未触发）；W7 技术债收尾（共享 marshal 提取 + region_at 真实化）已完成；进入 M7-4 评估**
+> 建立：**2026-11-26** ｜ 状态：**M7-1 用户裁决通过（选型 C，红线解锁）；M7-2 冒烟成功（moon 链接 devkit + init/close 真实句柄，止损未触发）；M7-3 真实 hook + E1 跨线程验证成功（B23 POSIX 缺口填补，止损未触发）；W7 技术债收尾（共享 marshal 提取 + region_at 真实化）已完成；M7-4 标记为环境阻塞（本机无 adb/NDK/模拟器，2026-11-26 探测确认），待设备/NDK 就绪后启动**
 > 关联：`2026-11-16-gated-instrumentation-dev-plan.md` §3 硬约束 4/5、§4 W7；`2026-11-16-test-system-design.md` §5 F-D 红线、§10 L3/R runner；`CHANGELOG.md`。
 > 本文件是 W7 解冻的**决策留痕与执行计划**，不是法律意见；G1 兼容性标注一律为 `[推断]`。
 
@@ -193,4 +193,5 @@ ALL W7 TECHDEBT SMOKE CHECKS PASSED (real backend, shared marshal + real region_
 | M7-1 | 法务/用户终裁 | — | ✅ 用户裁决通过（2026-11-26） |
 | M7-2 | devkit 链接冒烟（init/close 真实句柄） | WSL2 Ubuntu x86-64 | ✅ 成功（2026-11-26） |
 | M7-3 | 真实 hook + E1 真实被钩线程验证（补 B23 POSIX 缺口） | WSL2 Ubuntu x86-64 | ✅ 成功（2026-11-26，见 §5） |
-| M7-4 | Android arm64 真实 hook（仓库外样本 + SHA-256 + SKIPPED） | Android arm64 设备/模拟器 | ⏳ 待评估环境 |
+| W7 技术债 | 共享 marshal 提取到 `shared/mb_marshal.h` + real 后端 `region_at` 真实化（`/proc/self/maps`） | WSL2 Ubuntu x86-64 | ✅ 完成（2026-11-26，提交 `564c0fe`，见 §5.3） |
+| M7-4 | Android arm64 真实 hook（仓库外样本 + SHA-256 + SKIPPED） | Android arm64 设备/模拟器 | ⏸ 阻塞：本机无 adb/NDK/SDK/模拟器（2026-11-26 探测确认），待环境就绪 |
