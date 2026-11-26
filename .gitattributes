@@ -1,0 +1,15 @@
+# 统一文本文件为 LF。
+# 本机常开 core.autocrlf=true：若不加本文件，moon fmt 会把工作树写回 LF，
+# 造成「git status 显示 M、git diff 却为空」的虚假变更，且 git checkout -- . 会误删真实编辑。
+.gitattributes text eol=lf
+*.mbt      text eol=lf
+*.mbt.md   text eol=lf
+*.mbti     text eol=lf
+moon.mod   text eol=lf
+moon.pkg   text eol=lf
+*.md       text eol=lf
+*.c        text eol=lf
+*.h        text eol=lf
+*.yml      text eol=lf
+*.yaml     text eol=lf
+.githooks/* text eol=lf

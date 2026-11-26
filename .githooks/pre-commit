@@ -1,3 +1,17 @@
 #!/bin/sh
+# 快提交门禁（本地快速档）：口径对齐 CI 五门禁与 rollout skill §4.1。
+set -e
 
-moon check
+moon check --deny-warn
+moon fmt --check
+
+# 快照加法门禁（skill §4.1 的 5c）：重新生成快照后，
+# 受版本控制的 *.generated.mbti 只允许纯加法，删除列必须为 0。
+moon info
+snapshots=$(git ls-files "*.generated.mbti")
+if [ -n "$snapshots" ]; then
+  if ! git diff --numstat -- $snapshots | awk '$2 + 0 != 0 { print "snapshot gate: non-additive snapshot change -> " $0 > "/dev/stderr"; bad = 1 } END { exit bad }'; then
+    echo "snapshot gate failed: snapshots may only change additively; see docs/CHANGELOG.md (run 'moon fmt' if the diff is formatting only)." >&2
+    exit 1
+  fi
+fi

@@ -2,6 +2,12 @@
 
 本文件登记本仓库全部行为/契约/文档变更。公开 API 冻结基线为 `pkg.generated.mbti`（`moon info` 生成），只允许纯加法；语义变更走新函数新类型防火墙，旧 API 语义永不改变。
 
+## 2026-11-26 · 仓库卫生与门禁脚本化（零 API/行为变更）
+
+- 新增 `.gitattributes`：文本源码与清单统一 `eol=lf`，消除本机 `core.autocrlf=true` 下 `moon fmt` 重写造成的「status 显示 M / diff 为空」虚假变更；`git ls-files --eol` 复核无 `i/lf w/crlf`。
+- `.githooks/pre-commit` 升级为快提交门禁：`moon check --deny-warn` + `moon fmt --check` + `moon info` 后对受版本控制快照做 numstat 加法校验（删除列必须为 0）；启用仓库本地 `core.hooksPath=.githooks`。
+- 登记方法偏离：rollout-skill M0-3「统一测试驱动 `register(x)`」以测试内 builder 替代，理由与边界写入测试设计 §3.1，开发文档 §7 同步。
+
 ## 2026-11-16 · W1 文档自包含与悬空引用清理（零 API 变更）
 
 - 背景：历史提交 e08affb 删除了 docs/ 下 7 份设计/决策/许可文档，但代码注释、CI 与 README 仍残留 25+ 处 `docs/*` 悬空引用（B5/B11/B12/B13/B21）。
