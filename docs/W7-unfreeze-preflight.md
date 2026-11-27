@@ -1,14 +1,14 @@
 # W7 解冻前置飞行检查（M7-1 裁决 + M7-2 计划）
 
 > 建立：**2026-11-26** ｜ 状态：**M7-1 用户裁决通过（选型 C，红线解锁）；M7-2 冒烟成功（moon 链接 devkit + init/close 真实句柄，止损未触发）；M7-3 真实 hook + E1 跨线程验证成功（B23 POSIX 缺口填补，止损未触发）；W7 技术债收尾（共享 marshal 提取 + region_at 真实化）已完成；M7-4 标记为环境阻塞（本机无 adb/NDK/模拟器，2026-11-26 探测确认），待设备/NDK 就绪后启动**
-> 关联：`2026-11-16-gated-instrumentation-dev-plan.md` §3 硬约束 4/5、§4 W7；`2026-11-16-test-system-design.md` §5 F-D 红线、§10 L3/R runner；`CHANGELOG.md`。
+> 关联：`2026-11-16-gated-instrumentation-dev-plan.md` §1 硬约束 4/5、§5 W7；`2026-11-16-test-system-design.md` §3 F-D 红线、§5 L3/R runner；`CHANGELOG.md`。
 > 本文件是 W7 解冻的**决策留痕与执行计划**，不是法律意见；G1 兼容性标注一律为 `[推断]`。
 
 ---
 
 ## 1. M7-1 裁决记录（合规决策留痕）
 
-W7 解冻的唯一合法入口是 M7-1「法务终裁书面结论」（开发文档 §4 W7）。**未取得 M7-1 前，硬约束 4 禁止获取与落盘任何真实 frida-gum devkit/源码包**，M7-2/3/4 全部不能启动。
+W7 解冻的合规入口是 M7-1「合规裁决记录」（开发文档 §5 W7）。**未取得 M7-1 用户授权或正式法务意见前，硬约束 4 禁止获取与落盘任何真实 frida-gum devkit/源码包**，M7-2/3/4 全部不能启动。2026-11-26 已取得用户授权；该授权不是正式法务意见，G1 不据此标记闭环。
 
 **2026-11-26 用户裁决**（项目负责人承担合规责任）：
 
@@ -25,7 +25,7 @@ W7 解冻的唯一合法入口是 M7-1「法务终裁书面结论」（开发文
 
 ## 2. G1 事实层（已恢复，来源可复现）
 
-开发文档 §4 曾记述 G1 清单「随删除丢失」（B11）。**实际 git 历史完整保留**：`git show e08affb^:docs/LICENSE-AUDIT-G1.md` 可恢复 15/15 组件许可清单（URL + 摘录 + 访问日期 2026-11-09 齐备，钉定 revision），`git show e08affb^:docs/G2-ALTERNATIVES-EVAL.md` 可恢复替代库评估。本轮解冻以该恢复内容为 M7-1 输入，不重新联网抓取。
+开发文档 §0 B11 曾记述 G1 清单「随删除丢失」。**实际 git 历史完整保留**：`git show e08affb^:docs/LICENSE-AUDIT-G1.md` 可恢复 15/15 组件许可清单（URL + 摘录 + 访问日期 2026-11-09 齐备，钉定 revision），`git show e08affb^:docs/G2-ALTERNATIVES-EVAL.md` 可恢复替代库评估。本轮解冻以该恢复内容为 M7-1 输入，不重新联网抓取。
 
 **许可家族分布（钉定 revision，`[仅据文档]`）**：
 
@@ -72,7 +72,7 @@ G2 评估（`git show e08affb^:docs/G2-ALTERNATIVES-EVAL.md`）对比了 ShadowH
 
 - devkit 解压到**仓库外**路径，例如 `~/frida-devkit/17.27.6/`（WSL 内）；**绝不入库**（`_build/` 已 gitignore，devkit 路径在项目外双重保险）。
 - 登记内容已写入本文件 §4.4：落盘路径 `/home/hnlyh/frida-devkit/17.27.6/`（WSL 内，仓库外）、SHA-256、解压清单。
-- 真实链接/冒烟的**结论**只在本文件与 CHANGELOG 登记，不进入 `moon test` 通过计数；对应测试用例保持 `#skip`（L3/R runner 纪律）。
+- 真实链接/冒烟的**结论**只在本文件与 CHANGELOG 登记，不进入 `moon test` 通过计数；L3/R 自动化 runner 当前未实现，源码无 `#skip` 占位用例，不得写成显式 SKIPPED。
 
 ### 4.3 环境（WSL2 Ubuntu x86-64）
 
@@ -99,13 +99,13 @@ G2 评估（`git show e08affb^:docs/G2-ALTERNATIVES-EVAL.md`）对比了 ShadowH
 
 - 链接失败 / devkit API 不匹配 → **回 stub**（`moon.pkg` 恢复 `native-stub` 指向 stub），门禁信号测试不变，旧 21 个用例零改动全绿。
 - 真实后端是**新增实现分支**，不修改 `frida_gum_ffi.mbt` 的 `extern` 签名与 `gum.mbt` 的契约逻辑（API 冻结防火墙）。
-- 真实结论一律标 `[仍需实测]` 或 R runner 登记，不写成「已通过」。
+- 真实结论按里程碑实际验证范围登记为「WSL 本地冒烟成功」或「未实现/待验证」，不扩大为全平台或合规通过。
 
 ---
 
 ## 5. M7-3 真实 hook + E1 跨线程验证（2026-11-26）
 
-**目标**：把 M7-2 仅 init/close 的真实后端推进到真实 hook；在 POSIX 多线程环境下实测 E1 不变式——被钩线程只把原始字节入队、**绝不执行** MoonBit closure，owner 线程 `pump`/`drain` 才执行 closure，且 closure 看到的 `InvocationContext` 是被钩线程的上下文。这填补了测试设计 §10 **B23** 的缺口：stub 世界是单线程确定性模拟，E1 跨线程从未在真实多线程下跑过。
+**目标**：把 M7-2 仅 init/close 的真实后端推进到真实 hook；在 POSIX 多线程环境下实测 E1 不变式——被钩线程只把原始字节入队、**绝不执行** MoonBit closure，owner 线程 `pump`/`drain` 才执行 closure，且 closure 看到的 `InvocationContext` 是被钩线程的上下文。这填补了开发文档 §0 B23 的缺口：stub 世界是单线程确定性模拟，E1 跨线程从未在真实多线程下跑过。
 
 ### 5.1 真实后端实现（`real/mb_gum_real.c`，本里程碑提交）
 
@@ -119,7 +119,7 @@ M7-2 已落地 4 个真实符号（`init_embedded`/`deinit_embedded`/`intercepto
 - **current_context**：从 `GumInvocationContext` 取 `thread_id`/`depth`/args/return，序列化 50 字节记录（与 `internal.mbt` 解析器字节级同构）。
 - **marshal_pending / marshal_dropped / marshal_drain**：ring buffer 核心（结构/变量/锁/enqueue/dequeue/clear）已提取到 header-only `shared/mb_marshal.h`，stub 与 real 两后端共同 include，消除两份复制的漂移风险（W7 技术债收尾）；非 Windows 走 `pthread_mutex_t`，Windows 走 SRWLOCK（`MB_MARSHAL_LOCK()/UNLOCK()` 宏）。`on_enter`/`on_leave`（devkit 在**被钩线程**回调）**只**调 `mb_fill_record` + `mb_marshal_enqueue`，**绝不触碰 MoonBit closure**；`marshal_drain` 在 owner 线程运行，恢复 `mb_ctx` 后调 `cb(closure)`。逻辑逐字节对照 stub 原实现，stub 路径 21 用例零改动全绿，证明提取零行为差异。
 
-> **E1 纪律（测试设计 §5 F-D 红线）**：被钩线程绝不能执行 MoonBit closure——MoonBit 运行时非线程安全，且 closure 可能重入 hook API 造成死锁/损坏。本实现用 marshal 队列解耦：被钩线程 enqueue 原始字节，owner 线程 drain 才调 closure。
+> **E1 纪律（测试设计 §3 F-D 红线）**：被钩线程绝不能执行 MoonBit closure——MoonBit 运行时非线程安全，且 closure 可能重入 hook API 造成死锁/损坏。本实现用 marshal 队列解耦：被钩线程 enqueue 原始字节，owner 线程 drain 才调 closure。
 
 ### 5.2 WSL 沙箱冒烟（`~/frida_m73`，仓库外副本，已清理）
 
@@ -154,9 +154,9 @@ ALL M7-3 SMOKE CHECKS PASSED (real backend, E1 cross-thread, B23)
 4. `detach: no callbacks delivered` → `gum_interceptor_detach` 生效，后续 fire 不再入队。
 5. `modules count >= 1` + `memory_read 16 bytes` → 真实 `gum_module_map_new` / `gum_memory_read` API 可用。
 
-**结论**：M7-3 成功，止损未触发。E1 在真实 POSIX 多线程下**首次实测通过**，B23（测试设计 §10「stub 单线程确定性模拟，E1 跨线程从未实测」缺口）填补。`region_at` 降级为已知限制，登记待后续（不阻塞 W7）。
+**结论**：M7-3 成功，止损未触发。E1 在真实 POSIX OS 线程下**首次实测通过**，B23（开发文档 §0）缺口填补。M7-3 当时的 `region_at` 降级为已知限制，属于**历史结论**；该限制已由 §5.3 的 `/proc/self/maps` 实现消除，不再是当前缺口。
 
-> 沙箱纪律：冒烟驱动（`main.mbt` / `smoke_helper.c`）是沙箱临时文件，已随 `~/frida_m73` 清理，**不入库**；真实结论不进 `moon test` 计数，L3/R runner 仍 SKIPPED。结论仅在本文件与 CHANGELOG 留痕。
+> 沙箱纪律：冒烟驱动（`main.mbt` / `smoke_helper.c`）是沙箱临时文件，已随 `~/frida_m73` 清理，**不入库**；真实结论不进 `moon test` 计数，L3/R 自动化 runner 仍未实现，源码无 `#skip` 占位。结论仅在本文件与 CHANGELOG 留痕。
 
 ### 5.3 W7 技术债收尾冒烟（共享 marshal 提取 + region_at 真实化，`~/frida_w7`，已清理）
 
@@ -180,7 +180,7 @@ ALL W7 TECHDEBT SMOKE CHECKS PASSED (real backend, shared marshal + real region_
 ## 6. 红线纪律（解冻后仍常驻）
 
 1. **devkit 不入库**：仅仓库外路径 + SHA-256 登记；`.gitignore` 与 CI 不引入任何真实二进制。
-2. **真实结论不进通过计数**：L3 oracle / R runner 结果保持 `#skip` + 原因，`moon test` 通过计数只含 stub 世界用例。
+2. **真实结论不进通过计数**：L3 oracle / R runner 当前未实现，源码无 `#skip` 占位；`moon test` 通过计数只含默认 stub 世界用例，WSL 真实冒烟结果单列。
 3. **stub 路径零改动**：真实后端是新增分支；旧 21 个用例在任何里程碑后必须仍全绿（回归防火墙）。
 4. **五门禁全绿才可合入**：每个里程碑独立提交、独立过 check/build/test/fmt/info+快照。
 
@@ -190,8 +190,8 @@ ALL W7 TECHDEBT SMOKE CHECKS PASSED (real backend, shared marshal + real region_
 
 | 里程碑 | 内容 | 环境 | 状态 |
 |---|---|---|---|
-| M7-1 | 法务/用户终裁 | — | ✅ 用户裁决通过（2026-11-26） |
+| M7-1 | 用户授权/合规裁决记录 | — | ✅ 用户授权通过（2026-11-26；不是正式法务意见，G1 未闭环） |
 | M7-2 | devkit 链接冒烟（init/close 真实句柄） | WSL2 Ubuntu x86-64 | ✅ 成功（2026-11-26） |
 | M7-3 | 真实 hook + E1 真实被钩线程验证（补 B23 POSIX 缺口） | WSL2 Ubuntu x86-64 | ✅ 成功（2026-11-26，见 §5） |
 | W7 技术债 | 共享 marshal 提取到 `shared/mb_marshal.h` + real 后端 `region_at` 真实化（`/proc/self/maps`） | WSL2 Ubuntu x86-64 | ✅ 完成（2026-11-26，提交 `564c0fe`，见 §5.3） |
-| M7-4 | Android arm64 真实 hook（仓库外样本 + SHA-256 + SKIPPED） | Android arm64 设备/模拟器 | ⏸ 阻塞：本机无 adb/NDK/SDK/模拟器（2026-11-26 探测确认），待环境就绪 |
+| M7-4 | Android arm64 真实 hook（仓库外样本 + SHA-256 登记） | Android arm64 设备/模拟器 | ⏸ 阻塞：本机无 adb/NDK/SDK/模拟器（2026-11-26 探测确认），待环境就绪 |

@@ -2,11 +2,11 @@
 
 本文件登记本仓库全部行为/契约/文档变更。公开 API 冻结基线为 `pkg.generated.mbti`（`moon info` 生成），只允许纯加法；语义变更走新函数新类型防火墙，旧 API 语义永不改变。
 
-## 2026-11-26 · W7 阶段收尾——M7-4 Android arm64 标记为环境阻塞（本轮工作结束，零代码变更）
+## 2026-11-26 · W7 部分完成——M7-4 Android arm64 标记为环境阻塞（本轮工作结束，零代码变更）
 
-- **W7 解冻已完成**：M7-1（用户裁决选型 C，红线解锁）/ M7-2（devkit 链接冒烟，init/close 真实句柄）/ M7-3（真实 hook + E1 跨线程验证，B23 POSIX 缺口填补）+ W7 技术债收尾（共享 marshal 提取到 `shared/mb_marshal.h` + real 后端 `region_at` 真实化解析 `/proc/self/maps`，提交 `564c0fe`）。所有里程碑均通过 Windows 五门禁（21/21，两个 `.mbti` 零漂移）与 WSL 沙箱 real 后端冒烟（M7-3 16/16 + 技术债 19/19）。
+- **W7 部分完成**：M7-1（用户授权选型 C，红线解锁；不是正式法务意见，G1/G2 仍未闭环）/ M7-2（devkit 链接冒烟，init/close 真实句柄）/ M7-3（真实 hook + E1 跨线程验证，B23 POSIX 缺口填补）+ W7 技术债收尾（共享 marshal 提取到 `shared/mb_marshal.h` + real 后端 `region_at` 真实化解析 `/proc/self/maps`，提交 `564c0fe`）已完成。Windows 五门禁（21/21，两个 `.mbti` 零漂移）**只验证默认 stub**；真实后端另有 WSL 沙箱冒烟证据（M7-3 16/16 + 技术债 19/19），不代表 Android 或全平台通过。
 - **M7-4 标记为环境阻塞**：探测确认本机无 Android 工具链——`adb` / `emulator` / `ndk-build` 均不存在，`ANDROID_HOME` / `ANDROID_SDK_ROOT` / `NDK_HOME` 环境变量未设，常见 SDK/NDK 路径全空。M7-4（Android arm64 真实 hook）待设备/模拟器 + NDK 就绪后启动。
-- **止损/红线纪律不变**：真实结论永不进入 `moon test` 通过计数（L3/R runner 保持 SKIPPED）；stub 路径旧 21 用例防火墙零改动全绿；devkit 不入库，切配不入库。
+- **止损/红线纪律不变**：真实结论永不进入 `moon test` 通过计数（L3/R 自动化 runner 未实现，源码无 `#skip` 占位）；stub 路径旧 21 用例防火墙零改动全绿；devkit 不入库，切配不入库。
 - 零代码/契约变更：本条目仅状态登记，不修改 `.mbt` / `.c` / `moon.pkg`。
 
 ## 2026-11-26 · W7 技术债收尾（共享 marshal 提取 + region_at 真实化，零 API 变更）
@@ -42,7 +42,7 @@
 - 选型 **C**：frida-gum devkit 完整路线（桌面 Linux/Windows + Android arm64）；不采纳 B（ShadowHook 仅 Android 且缺 `GumInvocationListener` 等价物，需自研 trampoline 胶水）。
 - **G1 事实层恢复**：原以为随 `e08affb` 删除丢失，实测 git 历史完整保留（`git show e08affb^:docs/LICENSE-AUDIT-G1.md` / `git show e08affb^:docs/G2-ALTERNATIVES-EVAL.md`），以恢复内容为 M7-1 输入，不重新联网抓取。
 - 新建 `docs/W7-unfreeze-preflight.md`：M7-1 裁决留痕 + G1 15 组件许可摘要 + G2 选型结论 + M7-2 冒烟计划（devkit **17.27.6** / 仓库外落盘 + SHA-256 登记 / WSL2 Ubuntu x86-64 / 止损纪律）。
-- **红线纪律常驻**：devkit 不入库、真实结论不进 `moon test` 通过计数（L3/R runner 保持显式 SKIPPED）、stub 路径旧 21 用例零改动全绿（防火墙：真实后端是新增实现分支，不改旧契约）。
+- **红线纪律常驻**：devkit 不入库、真实结论不进 `moon test` 通过计数（L3/R 自动化 runner 未实现，源码无 `#skip` 占位）、stub 路径旧 21 用例零改动全绿（防火墙：真实后端是新增实现分支，不改旧契约）。
 - 零 API / 契约 / 行为变更：本里程碑仅文档与决策留痕，不修改 `.mbt` / `.c` / `moon.pkg`，快照零漂移。
 
 ## 2026-11-26 · 仓库卫生与门禁脚本化（零 API/行为变更）
@@ -99,4 +99,4 @@
 
 ## 2026-11-16 · W7 真实 devkit 对接（选项 A：维持 G1/G2 冻结）
 
-- 用户裁决采纳推荐项 A：零代码变更；门禁信号测试与 stub 同构继续维护；真实面验收保持 SKIPPED，M7-1..4 待未来法务终裁解冻。
+- 用户裁决采纳推荐项 A：零代码变更；门禁信号测试与 stub 同构继续维护；当时真实面未实现，M7-1..4 待未来合规裁决解冻。该历史状态已被 2026-11-26 用户授权选型 C 取代。

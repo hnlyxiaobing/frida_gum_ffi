@@ -1,13 +1,13 @@
 # frida_gum_ffi 门禁化插桩原语：边界清理与受控演进开发文档
 
-> 建立：2026-11-16 ｜ 状态：**W1–W6 已交付（2026-11-16）；W7 解冻进行中——M7-1 已由用户裁决通过（2026-11-26，选型 C），进入 M7-2；真实面仍 SKIPPED** ｜ 适用仓库：本仓库（独立自包含）
+> 建立：2026-11-16 ｜ 状态：**W1–W6 已交付（2026-11-16）；W7 部分完成——M7-1 用户授权通过（2026-11-26，选型 C），M7-2/M7-3 与技术债收尾已在 WSL2 Linux x86-64 冒烟成功，M7-4 Android arm64 环境阻塞；G1/G2 仍未闭环** ｜ 适用仓库：本仓库（独立自包含）
 > 配套文档：[2026-11-16-test-system-design.md](2026-11-16-test-system-design.md)（验收测试 ID `T-W*-*` 出自该文档）
-> 本文所有「现状」结论均为 2026-11-16 对本仓库源码的实测核对，非转述历史文档。
-> 五门禁 2026-11-16 实跑：`moon check --deny-warn` exit 0；`moon build` exit 0；`moon test` **12/12 通过**（黑盒 2 + 白盒 10，零 `#skip`）；`moon fmt --check` exit 0；`moon info` 后 `git diff --exit-code -- pkg.generated.mbti cmd/main/pkg.generated.mbti` exit 0（快照零漂移）。工具链：moon 0.1.20261104 / moonc v0.10.20+65efd5b93 / moonrun 0.1.20261104（本机 Windows x64 native）。
+> 本文 §0 的 B# 表保留 2026-11-16 开发前基线；W1–W6 交付记录见 §10，W7 后续状态见 `docs/W7-unfreeze-preflight.md` 与 `docs/CHANGELOG.md`。
+> 开发前五门禁基线（2026-11-16）：`moon check --deny-warn` exit 0；`moon build` exit 0；`moon test` **12/12 通过**（黑盒 2 + 白盒 10，零 `#skip`）；`moon fmt --check` exit 0；`moon info` 后 `git diff --exit-code -- pkg.generated.mbti cmd/main/pkg.generated.mbti` exit 0（快照零漂移）。工具链：moon 0.1.20261104 / moonc v0.10.20+65efd5b93 / moonrun 0.1.20261104（本机 Windows x64 native）。
 
 ## 0. 现状基线（实测核对，开发前必读）
 
-| # | 事实 | 证据位置 |
+| # | 开发前事实（历史基线，2026-11-16） | 证据位置 |
 |---|---|---|
 | B1 | 已实现：`Gum` 9 个公开方法（init/close/attach/detach/memory_read/memory_write/modules/regions/pump_callbacks）全部有实现；`InstrumentationBackend` trait 3 方法仅声明 | `gum.mbt` 全文；`pkg.generated.mbti` L36-44、L103-107 |
 | B2 | 已实现：`GumError` 13 变体（含 `LicenseReviewRequired`/`PtraceDenied` 门禁信号），与 README 口径一致 | `frida_gum_ffi.mbt` L111-125；`pkg.generated.mbti` L12-26 |
@@ -27,17 +27,19 @@
 | B16 | 事实（死字段）：`Gum.hook_count` 仅在 init 构造为 0，attach/detach 从不增减；`pub(all)` 冻结禁止删字段，只能声明为预留 | `gum.mbt` L66；Grep `hook_count` 仅 2 处 |
 | B17 | 事实（映射不对称）：`memory_write` 对非法地址（status 7）映射为 `MemoryWriteFailed`，而 `memory_read` 将 7 映射为 `InvalidAddress`；旧语义冻结，不得改 | `gum.mbt` L200-208 vs L220-226 |
 | B18 | **缺口（CLI fail-open）**：`cmd/main` demo 失败路径仅 println("demo failed")，进程退出码仍为 0（模板 demo，非发布 CLI，但失败不可被脚本观测） | `cmd/main/main.mbt` L32-38 |
-| B19 | 计数修正：历史申报口径「15 条有效提交」实测为 **16**（`git rev-list --count HEAD`）；「8 API / 14 shim」见 B3 修正 | git 实测 2026-11-16 |
+| B19 | 计数口径：提交数随仓库演进，不作为能力或验收基线；需要时按当时 git 实测登记，不在文档中固定 | git 实测 |
 | B20 | 事实（stub 世界口径）：3 符号 / 2 模块 / 4 区间 / 最多 8 hook / 上下文固定 2 args / 4096B 模拟内存（初值 i&0xFF）；`parse_context_record` 对 argc>2 或长度不足返回 None（不 panic）；point 字节 ≠1 一律归 Leave（容错口径，非校验拒绝） | `stub/mb_gum_stub.c` L70-151；`internal.mbt` L127-164 |
 | B21 | 漂移（注释命名）：`gum.mbt` L91 注释提到名为 `invoke_closure` 的适配器函数，实际不存在该命名（实为内联 `fn(f) { f() }`） | `gum.mbt` L91、L128 |
-| B22 | 事实：`.githooks/pre-commit` 仅跑 `moon check`（非五门禁）；README §5 复验序列为 clean+五门禁 | `.githooks/pre-commit`；`README.md` L58 |
-| B23 | 未实测：POSIX 分支（pthread_mutex/pthread_self/CreateThread→pthread_create）与 CI ubuntu 云上路径本机 Windows 未实跑；ci.yml 自注「[仍需实测]」，Windows 本机为「[已复验-本地等价]」 | `stub/mb_gum_stub.c` L60-64、L234-238、L1155-1171；`ci.yml` L57-58 |
-| B24 | 自包含扫描：全仓库无工作区路径/兄弟模块文件引用；`ptrace_lite` 仅以归属声明出现（「同类备选、零互相依赖」，允许）；零第三方依赖，唯一 C 资产为项目自产 stub | Grep 工作区路径/兄弟模块名 2026-11-16；`moon.pkg` native-stub |
+| B22 | 事实（门禁口径）：开发前 pre-commit 覆盖不足；2026-11-26 已升级为 `moon check --deny-warn` + `moon fmt --check` + `moon info` 后快照加法校验，合入判定仍以五门禁为准 | `.githooks/pre-commit`；`docs/CHANGELOG.md` 2026-11-26 仓库卫生条目 |
+| B23 | 平台验证：开发前 POSIX/CI 云上路径未实测；2026-11-26 已在 WSL2 Linux x86-64 使用真实后端验证 POSIX 线程与 E1 跨线程不变量，Windows 五门禁仍只覆盖默认 stub | `docs/W7-unfreeze-preflight.md` §5.2；`docs/CHANGELOG.md` 2026-11-26 M7-3 |
+| B24 | 自包含扫描：全仓库无工作区路径/兄弟模块文件引用；`ptrace_lite` 仅以归属声明出现（「同类备选、零互相依赖」，允许）；默认构建零第三方依赖，C 资产为自产 stub；真实后端与共享 marshal 源码已入库，devkit 仍在仓库外 | Grep 工作区路径/兄弟模块名；`moon.pkg` native-stub；`real/mb_gum_real.c`；`shared/mb_marshal.h` |
 | B25 | 事实：`GumState` 仅 `Initialized`（死分支收紧决策已在注释自足记录）；close/detach 重复调用返回明确错误、不二次释放，有显式用例 | `frida_gum_ffi.mbt` L92-97；黑盒全链路用例 |
+
+**2026-11-27 状态刷新**：W1–W6 已交付，默认 stub 为 21/21、源码零 `#skip`；公开面为 `Gum` 12 方法、18 个生产 shim、14 个测试缝，README API 索引已含 `GumError::to_repr`。W7 部分完成：M7-1 是用户授权而非正式法务意见，G1/G2 仍未闭环；M7-2/M7-3 与技术债收尾已在 WSL2 Linux x86-64 使用 `real/mb_gum_real.c` 冒烟成功；M7-4 Android arm64 因设备/NDK 缺失阻塞。L3/R 自动化 runner 未实现，源码也没有 `#skip` 占位；真实冒烟结果不计入默认 stub 的 `moon test` 通过数。
 
 **对历史口径的修正**：
 1. 申报口径「8 个公开 API / 14 个 shim」→ 实测 **9 个公开方法 / 15 个生产 shim**（另有 4 个胶水预留签名声明在测试文件，B3/B4）。
-2. 申报口径「15 条有效提交」→ 实测 **16 条**（B19）。
+2. 提交数属于易变运维信息，不作为能力或验收基线，不登记固定值（B19）。
 3. 历史申报口径与 README 曾引用的 `docs/LICENSE-AUDIT-G1.md`、`docs/G2-ALTERNATIVES-EVAL.md`、`docs/LICENSE-AUDIT.md` 等 7 份文档**已被提交 e08affb 删除，docs/ 现为空目录**；G1 事实层清单与 G2 评估的**内容**原以为随删除丢失，后经核实 git 历史完整保留（`git show e08affb^:docs/LICENSE-AUDIT-G1.md` / `git show e08affb^:docs/G2-ALTERNATIVES-EVAL.md`），已整合进 `docs/W7-unfreeze-preflight.md` §2/§3 作为 M7-1 输入（2026-11-26）；本文不假定这些文件在工作树可访问。
 4. 「经 InstrumentationBackend trait 切换后端」→ 实测 trait **无实现且签名语义不匹配**，仅为声明性契约（B15）。
 5. README「12/12 通过」与「15 shim / 13 变体」口径经重测**确认正确**，无需修正。
@@ -46,8 +48,8 @@
 
 1. **API 冻结**：`pkg.generated.mbti` 为冻结基线，只允许纯加法（新 pub fn / 新 struct / 新 enum / 新 impl）。禁止给既有 `pub(all)` struct（Gum/InvocationContext/MemoryProtection/MemoryRegion/ModuleInfo）加字段；禁止新增 `GumError` 变体（四件例外：ADR + 用户裁决 + CHANGELOG + 主版本）；校验失败用值字段表达，解析失败复用既有变体；语义变更走新函数新类型防火墙，旧 API 语义永不改变（含 B17 不对称映射、B16 死字段、B20 point 容错口径）。
 2. **加法三件套**：快照随源码同提交且 diff 纯加法 + CHANGELOG 登记 + CI 快照门禁绿。
-3. **依赖不动**：本模块零第三方依赖（`moon.mod` 无 import）；唯一 C 资产为自产 `stub/mb_gum_stub.c`（`moon.pkg` native-stub）。工具链钉死 moon 0.1.20261104 / moonc v0.10.20+65efd5b93（ci.yml 版本断言强制）。不引入任何真实 frida-gum devkit/源码包（G1 闭环前禁止获取与落盘）。
-4. **许可红线**：第三方 .so/devkit/真实样本不入库；真实差分只允许「仓库外本地路径 + SHA-256 登记 + 显式 SKIPPED」；入库测试资产一律由 stub 世界确定性自产。frida-gum 上游许可为 wxWindows Library Licence 3.1（LGPL-2.0-or-later + 静态链接例外）[已知常识]，15 个 subprojects 组件许可清单原文件已删（B11），法务终裁未取得——**G1 未通过、G2 真实链接验证未做**，本库不得进入真实对接。
+3. **依赖不动**：本模块默认构建零第三方依赖（`moon.mod` 无 import，`moon.pkg` 指向 `native-stub`）；仓库内 C 资产为自产 `stub/mb_gum_stub.c`、`real/mb_gum_real.c` 与 `shared/mb_marshal.h`，真实 devkit 仅在仓库外显式切配时链接。工具链钉死 moon 0.1.20261104 / moonc v0.10.20+65efd5b93（ci.yml 版本断言强制）。不把任何真实 frida-gum devkit/源码包入库。
+4. **许可红线**：第三方 .so/devkit/真实样本不入库；真实差分只允许「仓库外本地路径 + SHA-256 登记」。frida-gum 上游许可为 wxWindows Library Licence 3.1（LGPL-2.0-or-later + 静态链接例外）[已知常识]，15 个 subprojects 组件许可清单已从 git 历史恢复。2026-11-26 用户以项目负责人身份授权解锁红线，但该授权**不是正式法务意见**；G1 的正式法律结论未取得、G2 最终验证未闭环，不得把用户授权写成合规验收通过。默认构建仍为 stub，真实后端仅 opt-in。
 5. **五门禁全绿才可合入**；`#skip`/SKIPPED 不得写成通过。fail-closed 修复（以前静默放行的不安全输入现在拒绝、失败退出码 0→1）属行为增强非契约破坏，但须 CHANGELOG 显式登记 + 回归确认仅受影响路径变化。
 6. **边界不变量**：不做 Java hook、不做设备发现/传输/脚本运行时（frida-core 职责）、不假定 root、不做符号解析/内存扫描/Stalker/代码生成；不与同类备选后端（ptrace_lite，归属声明）互相 import；E1 不变量——被钩线程绝不执行 MoonBit 闭包，闭包只在 owner 线程 pump 中执行；`#owned` 闭包成对 decref、不二次释放。
 7. **文档自包含**：本仓库 docs/ 与代码注释/帮助文本/脚本不得引用、链接或假定可访问工作区其他目录；跨库事务只声明归属。
@@ -65,16 +67,16 @@
 | F5 内存读写 | memory_read/write，回绕防护（B9/B17） | gum_memory_read/write + 扫描 [已知常识] | 同上游 [需联网核实] | 无 | 无 |
 | F6/F7 模块/区间枚举 | modules/regions 值数组（B1/B20） | Process.enumerateModules/Ranges + 导入导出符号 [已知常识] | 同上游 [需联网核实] | 无 | 无 |
 | F8 合规门禁信号 | LicenseReviewRequired/PtraceDenied 可观察（B8） | 无等价物 [已知常识] | 无 | 无 | 无 |
-| F9 后端抽象 trait | 声明无实现（B15） | 无 | 无 | 无 | 无 |
+| F9 后端抽象 trait | ✓ W3 已交付 `impl ... for Gum`（B15 为开发前缺口） | 无 | 无 | 无 | 无 |
 | F10 listener 胶水预留 | 契约+stub 模拟+白盒（B4） | 真实 GObject vtable [已知常识] | 同上游 [需联网核实] | 无 | 无 |
-| 真实插桩能力 | **无**（桌面 stub 模拟，G1/G2 门禁，B11/B23） | 真实 inline hook/Stalker/多架构 [已知常识] | 真实（需 devkit）[需联网核实] | 真实（x86/x64/arm64，Win/Linux/macOS）[已知常识，web 已核平台表] | 真实（Android arm 系）[已知常识，web 已核] |
+| 真实插桩能力 | **默认 stub 无；real C 源码已实现，WSL2 Linux x86-64 真实 hook 冒烟已完成；Android/设备未完成** | 真实 inline hook/Stalker/多架构 [已知常识] | 真实（需 devkit）[需联网核实] | 真实（x86/x64/arm64，Win/Linux/macOS）[已知常识，web 已核平台表] | 真实（Android arm 系）[已知常识，web 已核] |
 
 - 证据等级：上游 gum 能力与许可 [已知常识]；frida-rust 仓库存在性与 devkit 安装方式 [需联网核实→本轮已核 GitHub 仓库页，crate 级 API 细节仍标需核实]；funchook API/平台表、ShadowHook 架构支持 [已知常识，本轮 web 已核]；各库 star/维护状态/最新版本一律 [需联网核实]，本文不给精确数字。
 - **最接近 1–3 名与重叠度**：① frida-gum/GumJS（语义上游，能力重叠 ~90%，但本模块是其 MoonBit 值化子集 + stub 模拟，非真实插桩）；② frida-rust（绑定形态最接近：同样「devkit 门禁 + FFI 薄封装」，重叠 ~70%）；③ funchook / ShadowHook（hook 子集重叠 ~30%，无内存/枚举/listener 语义）。
 - **差异化判断**（组合语义限定）：「MoonBit + 值类型上下文 + owner 线程 marshal 派发（E1）+ 许可门禁可观察信号」四者组合，在调研时点与渠道内未见同类；E1 线程收敛与合规前置信号是本模块独有设计，上游与替代库回调均在被钩线程同步执行。
 - **缺失能力清单**：
   - 已声明非目标（不做）：Java hook、frida-core 职责（设备/传输/脚本运行时）、root 假定、Stalker/内存扫描/代码生成/符号解析、真实 devkit 链接（G1/G2 门禁未过）。
-  - 真缺口（本轮工作包来源）：trait 无实现且语义不匹配（B15→W3）；3 个错误变体零显式用例（B14→W2）；demo 失败退出码 0（B18→W4）；marshal 队列状态对用户不可观察（B6 仅测试缝可见→W5）；解析路径无截断/变异扫描（B20→W6）；docs 悬空引用与 CI 漂移（B11/B12/B13/B5/B21→W1）；真实插桩能力整体缺失（门禁锁定→W7 须裁决）。
+  - 真缺口（本轮工作包来源）：trait 无实现且语义不匹配（B15→W3）；3 个错误变体零显式用例（B14→W2）；demo 失败退出码 0（B18→W4）；marshal 队列状态对用户不可观察（B6 仅测试缝可见→W5）；解析路径无截断/变异扫描（B20→W6）；docs 悬空引用与 CI 漂移（B11/B12/B13/B5/B21→W1）；以上均已由 W1–W6 关闭。当前剩余为 W7 Android/设备验证、G1/G2 闭环与 L3/R 自动化 runner。
 
 ## 3. 边界裁决（P3 结论）
 
@@ -84,13 +86,13 @@
 
 | 灰区 | 判据结论 | 裁决 | 落点（W#） |
 |---|---|---|---|
-| `InstrumentationBackend` trait 地址语义 vs `Gum::attach` 符号语义，且无 impl（B15） | 界内（契约面），但当前空转 | 冻结 trait 签名不动；选项 A 新增地址 attach + impl 补齐（纯加法），选项 B 零成本声明「预留契约」，选项 C 归属未来独立契约包（本轮只登记） | W3（须裁决） |
+| `InstrumentationBackend` trait 地址语义 vs `Gum::attach` 符号语义，且无 impl（B15） | 界内（契约面），开发前空转 | 冻结 trait 签名不动；选项 A 新增地址 attach + impl 补齐（纯加法），选项 B 零成本声明「预留契约」，选项 C 归属未来独立契约包（本轮只登记） | W3（选项 A 已交付） |
 | `Gum.hook_count` 死字段（B16） | 界内但冻结 | 不删字段（pub(all) 冻结）；README/注释声明为预留；活跃 hook 数经 C 侧测试缝可观测，不新增公开字段 | W1（声明） |
 | `memory_write` 非法地址映射不对称（B17） | 界内、旧语义冻结 | 不改映射（防火墙）；W2 用显式用例钉住现状，README 登记不对称口径 | W2 |
 | point 字节 ≠1 归 Leave 的容错口径（B20） | 界内、旧语义冻结 | 不改解析语义；W6 截断扫描钉住「畸形记录 → None 或声明口径，绝不 panic」 | W6 |
 | stub 世界容量（8 hook/2 args/3 符号，B20） | 模拟后端固有界 | 声明为 stub 契约而非缺口；真实容量属 W7 真实后端议题 | W1（声明）/W7 |
 | docs/ 已删但注释悬空引用（B11/B12/B13/B5/B21） | 自包含纪律 violations | 不恢复已删文档（README 唯一说明文档决策尊重）；注释改写为仓库内自足表述；CI 失效引用清理 | W1 |
-| 真实 devkit 链接与真实 hook（G1/G2） | 界外（门禁锁定），解冻后界内 | 保持门禁信号与 stub 同构；真实对接拆里程碑、须用户裁决 | W7（须裁决） |
+| 真实 devkit 链接与真实 hook（G1/G2） | 用户授权后界内，但 G1/G2 仍未闭环 | 默认 stub 不变；真实后端仅 opt-in，WSL 冒烟结果单列，Android/设备未完成 | W7（部分完成，M7-4 阻塞） |
 | 与同类备选后端（ptrace_lite）的 trait 归属 | 跨库事务 | 只声明归属：trait 定义在本库，组合根二选一、零互相 import；不搬代码 | W3 选项 C 登记 |
 
 ## 4. 工作包总览
@@ -103,7 +105,7 @@
 | W4 | demo 失败退出码 fail-closed | P1 | S | 无（cmd/main 私有） | B18 |
 | W5 | marshal 队列可观察值查询 | P2 | S | 加法：2 个 pub fn | B6（用户侧不可观察） |
 | W6 | L1 性质/截断扫描与变异自检 | P2 | M | 无（仅测试） | B20/B9 |
-| W7 | 真实 devkit 对接与真实 hook（2026-11-26 重新裁决：选型 C 解冻，M7-1 用户裁决通过，进入 M7-2） | P3 | XL | 加法（门禁解冻后） | 真实插桩整体缺失 |
+| W7 | 真实 devkit 对接与真实 hook（2026-11-26 用户授权选型 C；M7-1 授权通过，M7-2/M7-3 与技术债收尾 WSL 冒烟成功，M7-4 Android arm64 阻塞） | P3 | XL | 加法（门禁解冻后） | 真实插桩整体缺失 |
 
 ## 5. 工作包详细设计
 
@@ -184,22 +186,22 @@ pub fn Gum::dropped_callbacks(Self) -> Int32 raise GumError   // 累计丢弃（
 - 变异自检：注入 3 类缺陷（回绕检查改加法形式 / dropped 计数恒 0 / drain 在入队线程直接执行闭包），套件必须变红后还原复绿（脚本层，登记命令与日期）。
 **验收**：T-W6-1（截断扫描全前缀零 panic）；T-W6-2（边界值矩阵全断言）；T-W6-3（五条变形律用例）；T-W6-4（变异自检 3 类缺陷均变红、还原复绿，登记证据）。
 
-### W7 真实 devkit 对接与真实 hook（P3/XL，2026-11-26 重新裁决：选型 C 解冻，M7-1 用户裁决通过，进入 M7-2）
+### W7 真实 devkit 对接与真实 hook（P3/XL，部分完成）
 
 **目标**：把 stub 同构契约接到真实后端，取得真实插桩能力。
-**非目标**：不做 Java hook/frida-core 职责；真实结论不进 `moon test` 通过计数。
+**非目标**：不做 Java hook/frida-core 职责；真实结论不进 `moon test` 通过计数；不把用户授权写成正式法务意见。
 **选项裁决轨迹**：
 - 2026-11-16 初次裁决采纳推荐项 **A**（维持 G1/G2 冻结，零代码变更）。
-- 2026-11-26 用户重新裁决（项目负责人承担合规责任，授权解锁红线）：选型 **C**，进入 M7-2。详见 `docs/W7-unfreeze-preflight.md`。
+- 2026-11-26 用户以项目负责人身份承担合规责任，授权解锁红线并选择 **C**，进入 M7-2。该授权不是外部法务终裁，G1/G2 仍未闭环。详见 `docs/W7-unfreeze-preflight.md`。
 - **选项 A（历史，已替代）**：维持 G1/G2 冻结，零成本。
 - **选项 B（不采纳）**：ShadowHook（MIT，Android inline hook）——仅 Android 且缺 `GumInvocationListener` 等价物，需自研 trampoline 胶水（`listener_glue.mbt` 契约已预留）。
 - **选项 C（当前）**：frida-gum devkit 完整路线——wxWindows 3.1 + 15 个 subprojects 组件（事实层已从 git 历史恢复并整合进 preflight 文档），x86-64 Linux / Android arm64 双平台。
-**里程碑（选项 B/C 通用，每里程碑独立五门禁 + 止损）**：
-- M7-1 法务终裁书面结论（止损：未过 → 回选项 A，零代码变更）；
-- M7-2 devkit/替代库链接冒烟（x86-64 Linux，init/close 真实句柄；止损：链接失败 → 回 stub，门禁信号不变）；
-- M7-3 真实 hook + E1 真实被钩线程验证（GObject 胶水或自研 vtable；Linux pthread 路径实跑补 B23 缺口）；
-- M7-4 Android arm64 真实 hook（仓库外样本 + SHA-256 登记 + 显式 SKIPPED 纪律）。
-**验收**：T-W7-1..4 对应 M7-1..4；真实验证结论一律 R runner/本地可选 + 显式 SKIPPED，永不进入 `moon test` 通过计数；stub 路径旧用例零改动全绿（防火墙：真实后端是新增实现分支，不改旧契约）。
+**里程碑（每里程碑独立门禁 + 止损）**：
+- M7-1 合规裁决记录：2026-11-26 用户授权通过；正式法务意见未取得，G1 不据此标记闭环；
+- M7-2 devkit/替代库链接冒烟（x86-64 Linux，init/close 真实句柄）：WSL2 冒烟成功，止损未触发；
+- M7-3 真实 hook + E1 真实被钩线程验证：WSL2 POSIX OS 线程冒烟成功，B23 缺口填补；共享 marshal 提取与 `region_at` 真实化技术债已收尾；
+- M7-4 Android arm64 真实 hook（仓库外样本 + SHA-256 登记）：环境阻塞，本机无 adb/NDK/模拟器，待设备/NDK 就绪。
+**验收**：T-W7-1..4 对应 M7-1..4；M7-1 仅记录用户授权，M7-2/M7-3 为 WSL 本地冒烟证据，M7-4 未通过。L3/R 自动化 runner 未实现，源码无 `#skip` 占位；真实冒烟结论不进入 `moon test` 通过计数，stub 路径旧用例保持零改动全绿。
 
 ## 6. 里程碑与合入顺序
 
@@ -208,10 +210,10 @@ M0（第 1 日）  W1 文档/自包含清理（零风险）
 M1             W2 错误簿记补齐 + W4 demo fail-closed（安全/可观测缺口）
 M2             W3 地址 hook + trait（已裁决选项 A）+ W5 队列可观察
 M3             W6 L1 性质/截断/变异自检
-M4             W7 真实对接（2026-11-26 重新裁决选型 C 解冻；M7-1 用户裁决通过，M7-2 进行中；真实面保持 SKIPPED）
+M4             W7 真实对接（2026-11-26 用户授权选型 C；M7-2/M7-3 与技术债收尾 WSL 冒烟成功；M7-4 Android arm64 环境阻塞，W7 部分完成）
 ```
 
-排序判据：先零风险文档、再安全缺口、再高价值低成本、最后安全敏感大工程；每包独立提交、独立过五门禁。W3 已于 2026-11-16 裁决（选项 A）；W7 于 2026-11-16 初裁选项 A、2026-11-26 重裁选型 C 解冻（M7-1 通过）；W7 对应验收行保持「未实现/SKIPPED」，真实结论不得预写通过。
+排序判据：先零风险文档、再安全缺口、再高价值低成本、最后安全敏感大工程；每包独立提交、独立过门禁。W3 已于 2026-11-16 裁决（选项 A）并交付；W7 于 2026-11-16 初裁选项 A、2026-11-26 由用户授权重裁选型 C。W7 对应验收行按「M7-1 用户授权、M7-2/M7-3 WSL 冒烟成功、M7-4 阻塞」记录，不写成 W7 全绿。
 
 ## 7. 簿记与变更管理
 
@@ -225,8 +227,8 @@ M4             W7 真实对接（2026-11-26 重新裁决选型 C 解冻；M7-1 �
 
 - [x] 新增 API 与 mbti 草案一致（偏差回写本文：W3 额外产生 `Gum::read` 显式方法提升与 `pub impl` 行，见 §10）
 - [x] 快照 diff 纯加法，CHANGELOG 已登记（累计 +5 行，零删改，见 §10）
-- [x] T-W*-* 验收全绿；#skip 显式标注原因（零 #skip；W7 真实面保持 SKIPPED 纪律）
-- [x] 五门禁全绿；CLI 对外契约零意外漂移（W4 退出码变更属登记内行为增强）
+- [x] W1–W6 的 `T-W*-*` 验收全绿；源码零 `#skip`；W7 部分完成，M7-4 阻塞且 L3/R runner 未实现，不计通过
+- [x] Windows 五门禁全绿（仅默认 stub 21/21）；CLI 对外契约零意外漂移（W4 退出码变更属登记内行为增强）
 - [x] 防火墙回归：旧 12 用例零改动全绿（W1 消息文本例外已登记 CHANGELOG）
 - [x] 畸形语料无 panic（截断扫描 0..49 全前缀 + 畸形 argc/point，W6 修复两处潜在越界）
 - [x] 零新第三方依赖（cmd/main 新增 core/env 为官方核心库非第三方）；零许可不明二进制入库
@@ -236,11 +238,11 @@ M4             W7 真实对接（2026-11-26 重新裁决选型 C 解冻；M7-1 �
 
 | 风险 | 等级 | 缓解 |
 |---|---|---|
-| docs 删除导致 G1 许可清单事实层丢失，未来法务终裁须重建 | 中 | W1 在 README §2 保留结论摘要；W7 M7-1 重建清单作为前置里程碑 |
+| docs 删除导致 G1 许可清单事实层丢失，未来法务终裁须重建 | 中 | 事实层已从 git 历史恢复并整合进 preflight；正式法务意见仍未取得，G1 不标记闭环 |
 | trait 落地（W3）引入地址语义后与符号语义混淆 | 中 | 新函数防火墙；T-W3-2 等价断言；README 双语义口径声明 |
-| POSIX/CI 云上路径未实测（B23），E1 并发结论仅 Windows 等价 | 中 | ci.yml 已钉版本断言；W7 M7-3 补 Linux 实跑；此前结论一律标「本地等价」 |
+| 平台验证范围被误读为全平台通过 | 中 | Windows 五门禁仅覆盖默认 stub；WSL2 Linux x86-64 已验证真实 OS 线程/E1，但 Android arm64（M7-4）仍阻塞，CI 平台矩阵按实际结果登记 |
 | 测试缝一次性故障注入污染相邻用例 | 低 | W2 缝设计为用后清零；用例末尾断言世界复位（init-close 重置律） |
-| 真实 devkit 许可（wxWindows + 15 组件）法务风险 | 高 | G1/G2 双门禁硬锁定；W7 选项 A 零成本降级；任何真实二进制不落盘 |
+| 真实 devkit 许可（wxWindows + 15 组件）法务风险 | 高 | 用户授权不等于正式法务意见，G1/G2 仍未闭环；默认 stub 不变，真实后端 opt-in，任何真实二进制不落盘 |
 | stub 世界容量（8 hook/2 args）被误当真实能力 | 低 | W1 README 显式声明 stub 契约口径；对标表「真实插桩能力=无」行常驻 |
 
 ## 10. 交付记录（2026-11-16，W1–W6 实施当日实测）
@@ -261,6 +263,6 @@ M4             W7 真实对接（2026-11-26 重新裁决选型 C 解冻；M7-1 �
 
 还原后复绿 21/21；备份与哈希存于工作区临时目录（不入库）。M3 首版注入 spawn 路径不可观测（闭包读不到上下文），改注入 fire_marshal 缝后有效——变异自检本身也需「可观测性」审查。
 
-**逐包验收映射**：W1（T-W1-1..4：悬空引用清零/缝清单 14/CI 五道/README 索引补齐）；W2（T-W2-1..5：13/13 簿记实测达成）；W3（T-W3-1..4：地址全链路/trait 等价/错误显式/快照纯加法）；W4（T-W4-1..2：exit 0/1 实跑）；W5（T-W5-1..3：与测试缝同值/溢出滞留可观察/close 拒绝）；W6（T-W6-1..4：截断/边界/变形律 P1+P3 新增，P2/P4/P5 由既有用例守护/变异三红复绿）。W7 零代码变更（选项 A），真实面验收行保持 SKIPPED。
+**逐包验收映射（W1–W6）**：W1（T-W1-1..4：悬空引用清零/缝清单 14/CI 五道/README 索引补齐）；W2（T-W2-1..5：13/13 簿记实测达成）；W3（T-W3-1..4：地址全链路/trait 等价/错误显式/快照纯加法）；W4（T-W4-1..2：exit 0/1 实跑）；W5（T-W5-1..3：与测试缝同值/溢出滞留可观察/close 拒绝）；W6（T-W6-1..4：截断/边界/变形律 P1+P3 新增，P2/P4/P5 由既有用例守护/变异三红复绿）。W7 为部分完成，后续状态以 `docs/W7-unfreeze-preflight.md` 与 `docs/CHANGELOG.md` 为准，不沿用本节「W7 零代码变更」的历史口径。
 
-**未提交说明**：本轮变更尚在工作区（含快照 +5 行），合入时须源码与快照同提交（门禁 5 要求）；提交动作待用户指示。
+**版本控制说明**：本节记录 2026-11-16 W1–W6 实施当时的快照与工作区状态；当前 W7 变更已另行登记，不再以「未提交」描述现状。
